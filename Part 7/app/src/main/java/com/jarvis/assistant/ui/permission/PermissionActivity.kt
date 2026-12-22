@@ -8,6 +8,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService
 import com.jarvis.assistant.util.AccessibilityStatus
+import com.jarvis.assistant.util.AccessibilityHistory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -130,7 +131,7 @@ class PermissionActivity : AppCompatActivity() {
         fun time(key: String) = prefs.getLong(key, 0L).takeIf { it > 0 }
             ?.let { format.format(java.util.Date(it)) } ?: "No record"
         binding.tvAccessibilityHistory.text = "Last connection: " + time("bound") +
-            "\nLast unbind: " + time("unbound") + lastExit
+            "\nLast unbind: " + time("unbound") + lastExit + AccessibilityHistory.summary(this)
         if (Build.VERSION.SDK_INT < 30 || exitLookupStarted) return
         exitLookupStarted = true
         lifecycleScope.launch {
@@ -160,6 +161,7 @@ class PermissionActivity : AppCompatActivity() {
         val hasNotif = PermissionHelper.hasNotificationPermission(this)
         val hasOverlay = PermissionHelper.hasOverlayPermission(this)
         val status = PermissionHelper.accessibilityStatus(this)
+        AccessibilityHistory.observe(this, status)
         val hasA11y = status == AccessibilityStatus.CONNECTED
 
         updateCardState(hasMic, binding.tvStatusMic, binding.btnGrantMic)

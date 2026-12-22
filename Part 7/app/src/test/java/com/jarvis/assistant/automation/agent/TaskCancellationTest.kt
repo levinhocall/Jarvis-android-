@@ -70,4 +70,13 @@ class TaskCancellationTest {
         assertEquals(replacement.taskId, engine.taskState.value?.taskId)
         assertEquals(0, replacement.consecutiveFailureCount)
     }
+
+    @Test fun stopInvalidatesDelayedReadbackAfterNextTaskStarts() {
+        val previous = SerializedActionExecutor.generation()
+        engine.requestCancellation()
+        assertFalse(SerializedActionExecutor.accepts(previous))
+        engine.begin("another task")
+        assertFalse(SerializedActionExecutor.accepts(previous))
+        assertTrue(SerializedActionExecutor.accepts(SerializedActionExecutor.generation()))
+    }
 }

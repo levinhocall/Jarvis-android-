@@ -95,7 +95,11 @@ class UiGroundingEngine {
         var nextId = 1
 
         val budget = ScanBudget()
+        val window = root.windowId
+        val owner = root.packageName?.toString() ?: return emptyList()
+        if (window < 0 || owner.isBlank()) return emptyList()
         fun traverse(node: AccessibilityNodeInfo, depthFromRoot: Int = 0) {
+            if (node.windowId != window || node.packageName?.toString() != owner) return
             if (!node.isVisibleToUser || node.isPassword) return
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
@@ -157,6 +161,7 @@ class UiGroundingEngine {
                 )
             }
 
+            if (isEditable) return
             for (i in 0 until node.childCount) {
                 if (!budget.allow(depthFromRoot + 1)) break
                 val child = node.getChild(i) ?: continue
@@ -476,6 +481,7 @@ class UiGroundingEngine {
         for (i in 0 until node.childCount) {
             if (list.size >= 6 || !budget.allow(depth + 1)) break
             val child = node.getChild(i) ?: continue
+            if (child.windowId != node.windowId || child.packageName?.toString() != node.packageName?.toString()) continue
             if (!child.isVisibleToUser || child.isPassword || child.isEditable ||
                 child.className?.toString()?.contains("EditText", true) == true ||
                 child.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT || it.id == AccessibilityNodeInfo.ACTION_PASTE }) continue

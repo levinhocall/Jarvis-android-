@@ -27,4 +27,25 @@ class ScreenPolicyTest {
         repeat(450) { assertTrue(limit.allow(2)) }
         assertFalse(limit.allow(2))
     }
+
+    @Test fun rejectedWhenLockedDisconnectedOrNoValidWindow() {
+        val w = ScreenPolicy.Window("demo.notes", 12, 100)
+        assertTrue(ScreenPolicy.allowWindow(w, "self", false, true))
+        assertFalse(ScreenPolicy.allowWindow(w, "self", true, true))
+        assertFalse(ScreenPolicy.allowWindow(w, "self", false, false))
+        assertFalse(ScreenPolicy.allowWindow(w.copy(id = -1), "self", false, true))
+        assertFalse(ScreenPolicy.allowWindow(w.copy(pkg = "com.android.permissioncontroller"), "self", false, true))
+    }
+
+    @Test fun screenIdentityIncludesAppWindowAndUiRevision() {
+        val w = ScreenPolicy.Window("demo.notes", 12, 100)
+        assertNotEquals(w, w.copy(pkg = "demo.photos"))
+        assertNotEquals(w, w.copy(id = 13))
+        assertNotEquals(w, w.copy(revision = 101))
+    }
+
+    @Test fun privateLabelsInHindiAndOtherDigitSetsStayHidden() {
+        for (text in listOf("कोड १२३४", "पासवर्ड", "ओटीपी", "٢٣٤٥", "1.2.3.4"))
+            assertEquals("[hidden]", ScreenPolicy.label(text))
+    }
 }

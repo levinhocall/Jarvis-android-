@@ -19,6 +19,11 @@ object SerializedActionExecutor {
     private val isCancelled = AtomicBoolean(false)
     private val taskGeneration = AtomicLong(0L)
 
+    fun generation(): Long = taskGeneration.get()
+
+    fun accepts(generation: Long): Boolean =
+        generation == taskGeneration.get() && !isCancelled.get()
+
     val isBusy: Boolean
         get() = mutex.isLocked
 

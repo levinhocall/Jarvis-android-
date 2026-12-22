@@ -1,7 +1,6 @@
 package com.jarvis.assistant.automation.agent
 
 import android.graphics.Rect
-import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService
 import kotlinx.coroutines.delay
@@ -12,7 +11,6 @@ import kotlinx.coroutines.delay
  * Performs rigorous before/after state comparison.
  */
 object ActionVerifier {
-    private const val TAG = "ActionVerifier"
 
     /**
      * Verifies that typing actually inserted the expected text into the target input field.
@@ -25,7 +23,7 @@ object ActionVerifier {
     ): VerificationResult {
         val cleanExpected = expectedText.trim()
         if (cleanExpected.isEmpty()) {
-            return VerificationResult(isVerified = true, reason = "Empty text to type")
+            return VerificationResult(isVerified = false, reason = "No text to verify")
         }
 
         for (attempt in 0..retries) {
@@ -55,15 +53,9 @@ object ActionVerifier {
                 }
             }
 
-            if (targetNode != null && targetNode.isVisibleToUser && targetNode.isEditable) {
-                val actualText = targetNode.text?.toString() ?: ""
-                // Do not log entered text: it may contain searches, messages, or credentials.
-                Log.d(TAG, "Verify typing: target length=${actualText.length}, expected length=${cleanExpected.length}")
-                val normalize = { value: String ->
-                    value.replace("\r\n", "\n").replace(Regex("\\s+"), " ").trim()
-                }
-
-                if (normalize(actualText) == normalize(cleanExpected)) {
+            if (targetNode != null && targetNode.isVisibleToUser && !targetNode.isPassword && targetNode.isEditable && targetNode.isEnabled &&
+                targetNode.windowId == root.windowId && targetNode.packageName?.toString() == root.packageName?.toString()) {
+                if (com.jarvis.assistant.automation.accessibility.FieldSelection.exact(targetNode.text, expectedText)) {
                     return VerificationResult(
                         isVerified = true,
                         reason = "Text verified in target field",

@@ -48,6 +48,7 @@ class HomeFragment : Fragment() {
     private val locationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
+        if (_binding == null) return@registerForActivityResult
         val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (fineGranted || coarseGranted) {
@@ -118,7 +119,10 @@ class HomeFragment : Fragment() {
 
         updateHomeHeaderAndVoiceStatus()
         observeViewModel()
-        checkLocationAndFetchWeather()
+        if (!PermissionHelper.hasLocationPermission(requireContext())) {
+            binding.tvWeatherCondition.text = "Local weather"
+            binding.tvWeatherDetails.text = "Tap for location access and local weather"
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -129,19 +133,26 @@ class HomeFragment : Fragment() {
 
             settings.apply {
                 javaScriptEnabled = true
-                domStorageEnabled = true
-                allowFileAccess = true
-                allowContentAccess = true
+                domStorageEnabled = false
+                blockNetworkLoads = true
+                allowFileAccess = false
+                allowContentAccess = false
                 @Suppress("DEPRECATION")
-                allowFileAccessFromFileURLs = true
+                allowFileAccessFromFileURLs = false
                 @Suppress("DEPRECATION")
-                allowUniversalAccessFromFileURLs = true
-                cacheMode = WebSettings.LOAD_DEFAULT
+                allowUniversalAccessFromFileURLs = false
+                cacheMode = WebSettings.LOAD_NO_CACHE
             }
 
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean = true
+
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = true
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    if (url != "file:///android_asset/orb.html?embedded=1" || _binding == null) return
                     isPageLoaded = true
 
                     // Sync Theme
@@ -182,6 +193,7 @@ class HomeFragment : Fragment() {
     }
 
     fun setOrbState(state: String) {
+        if (state !in setOf("idle", "speaking", "thinking", "listening")) return
         pendingOrbState = state
         if (!isPageLoaded) return
         activity?.runOnUiThread {
@@ -194,7 +206,7 @@ class HomeFragment : Fragment() {
         pendingCustomHex = customHex
         if (!isPageLoaded) return
         activity?.runOnUiThread {
-            if (themeKey == "custom" && !customHex.isNullOrBlank()) {
+            if (themeKey == "custom" && customHex != null && Regex("#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?").matches(customHex)) {
                 binding.orbWebView.evaluateJavascript("window.JarvisOrb && window.JarvisOrb.setBackground('$customHex');", null)
             } else {
                 val mapped = when (themeKey) {
@@ -255,19 +267,6 @@ class HomeFragment : Fragment() {
             binding.orbWebView.pauseTimers()
             binding.orbWebView.visibility = View.GONE
             binding.root.visibility = View.GONE
-        }
-    }
-
-    private fun checkLocationAndFetchWeather() {
-        if (PermissionHelper.hasLocationPermission(requireContext())) {
-            fetchLiveWeather()
-        } else {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
         }
     }
 

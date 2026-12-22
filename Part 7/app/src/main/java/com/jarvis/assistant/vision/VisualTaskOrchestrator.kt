@@ -1054,7 +1054,16 @@ class VisualTaskOrchestrator(
 
         // Resolve target input element
         var targetRect: Rect? = null
-        val rootForTyping = service.getAppRootNode() ?: service.getActiveRootNode()
+        val requestGeneration = SerializedActionExecutor.generation()
+        val requestRevision = JarvisAccessibilityService.uiChanges.value.revision
+        val rootForTyping = service.getActiveRootNode()
+        val owner = rootForTyping?.packageName?.toString().orEmpty()
+        val win = rootForTyping?.windowId ?: -1
+        val lock = service.getSystemService(android.app.KeyguardManager::class.java)
+        if (lock == null || !ScreenPolicy.allowWindow(ScreenPolicy.Window(owner, win, requestRevision),
+                service.packageName, lock.isDeviceLocked || lock.isKeyguardLocked, service === JarvisAccessibilityService.instance)) {
+            return@withContext TaskActionResult(false, "No unlocked, supported input window.")
+        }
         val elementsForTyping = if (rootForTyping != null) groundingEngine.scanScreen(rootForTyping) else emptyList()
         val visibleUiText = elementsForTyping.joinToString(" ") {
             "${it.text} ${it.contentDescription} ${it.viewId}"
@@ -1116,12 +1125,12 @@ class VisualTaskOrchestrator(
                 when {
                     matchingEditable.size == 1 -> matchingEditable.single()
                     matchingEditable.size > 1 -> null
-                    editable.size == 1 -> editable.single()
+                    editable.size == 1 && requestTokens.isEmpty() -> editable.single()
                     else -> {
                         val anchor = groundingEngine.findTargetElement(elementsForTyping, targetInputName)
                         val nearby = anchor?.let { label ->
                             editable.filter { abs(it.bounds.centerY() - label.bounds.centerY()) <= 180 }
-                                .minByOrNull { abs(it.bounds.centerY() - label.bounds.centerY()) }
+                                .singleOrNull()
                         }
                         nearby
                     }
@@ -1212,7 +1221,7 @@ class VisualTaskOrchestrator(
                             .lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+"))
                         requestedTokens.isNotEmpty() && requestedTokens.all { it in labelTokens }
                     }
-                    targetRect = (named.singleOrNull() ?: editable.singleOrNull())?.bounds
+                    targetRect = named.singleOrNull()?.bounds
                     if (targetRect == null) {
                         return@withContext TaskActionResult(
                             success = false,
@@ -1231,8 +1240,10 @@ class VisualTaskOrchestrator(
                     !it.viewId.contains("url_bar", ignoreCase = true)
                 }
                 val nonUrlInputs = elements.filter { (it.isEditable || it.className.contains("EditText", ignoreCase = true)) && !it.viewId.contains("url_bar", ignoreCase = true) && !it.viewId.contains("omnibox", ignoreCase = true) }
-                val inputElement = webPromptInput ?: nonUrlInputs.firstOrNull() ?: elements.firstOrNull { it.isEditable && !it.viewId.contains("url_bar", ignoreCase = true) && !it.viewId.contains("omnibox", ignoreCase = true) }
+                val inputElement = webPromptInput?.takeIf { it.isEditable && nonUrlInputs.size == 1 }
+                    ?: nonUrlInputs.singleOrNull()
                 targetRect = inputElement?.bounds
+                if (targetRect == null) return@withContext TaskActionResult(false, "Choose one visible input field.")
             }
         }
 
@@ -1244,64 +1255,35 @@ class VisualTaskOrchestrator(
         AgentTaskEngine.setState(AgentTaskEngine.State.ACTING)
         val success = SerializedActionExecutor.execute(
             "type:${targetInputName ?: "focused-field"}",
-            expectedGeneration = AgentTaskEngine.current()?.actionGeneration
+            expectedGeneration = requestGeneration
         ) {
+            val current = service.getActiveRootNode()
+            if (current == null || current.windowId != win || current.packageName?.toString() != owner ||
+                requestRevision != JarvisAccessibilityService.uiChanges.value.revision ||
+                !SerializedActionExecutor.accepts(requestGeneration)) return@execute false
             service.smartTypeText(text, targetRect, submit && !browserBeforeTyping && !composeField)
         } == true
-        val rootPkg = service.getActiveRootNode()?.packageName?.toString() ?: ""
-        val isBrowser = browserBeforeTyping || rootPkg.contains("chrome", ignoreCase = true) || rootPkg.contains("browser", ignoreCase = true)
         val verifiedSuccess: Boolean
         val responseMessage: String
         val stateSummary: String
 
-        // In Chrome, if smartTypeText was successful (via SET_TEXT, PASTE, or Gboard chip),
-        // dismiss the soft keyboard so the page returns to full size and submit button isn't covered!
-        // (Removed the unconditional GLOBAL_ACTION_BACK: when the keyboard was not open it navigated Chrome
-        //  BACK out of the Flow project page. In Flow the Generate arrow stays visible above the keyboard.)
-        if (success && isBrowser) {
-            delay(300)
+        if (!SerializedActionExecutor.accepts(requestGeneration)) {
+            return@withContext TaskActionResult(false, "Typing cancelled. Check the draft before continuing.")
         }
+        val rootAfter = service.getActiveRootNode()
+        val isVerified = success && service.lastTypeVerified && rootAfter != null && rootAfter.windowId == win &&
+            rootAfter.packageName?.toString() == owner && SerializedActionExecutor.accepts(requestGeneration)
 
-        // AUTO-SUBMIT: Only if explicitly requested via submit=true
-        // (Removed the blind tap at a fixed screen position for browsers: with the keyboard open it hit the
-        //  keyboard Enter key instead of Generate. The model must tap the real Generate arrow it SEES.)
-        if (success && submit && !isBrowser) {
-            delay(120)
-        }
-
-        delay(400)
-        dispatchImmediateScreenFrame()
-        val rootAfter = service.getAppRootNode() ?: service.getActiveRootNode()
-        val elementsAfter = if (rootAfter != null) groundingEngine.scanScreen(rootAfter) else emptyList()
-
-        // A dispatched paste is not proof that a web prompt received the text. Require readback.
-        val isVerified = if (isBrowser) {
-            success && service.lastTypeVerified
-        } else {
-            val verification = com.jarvis.assistant.automation.agent.ActionVerifier.verifyTyping(
-                service = service,
-                targetRect = targetRect,
-                expectedText = text
-            )
-            verification.isVerified
-        }
-
-        verifiedSuccess = success && isVerified
-        recordObservation(service, groundingEngine.formatElementsSummary(elementsAfter, rootAfter))
-        AgentTaskEngine.recordAction("type:${targetInputName ?: "input"}", if (verifiedSuccess) "field readback verified" else "field readback failed", verifiedSuccess)
+        verifiedSuccess = isVerified
+        stateSummary = captureCurrentStateSummary(service)
+        recordObservation(service, stateSummary)
+        AgentTaskEngine.recordAction("type", if (verifiedSuccess) "field readback verified" else "draft unconfirmed", verifiedSuccess)
         AgentTaskEngine.setState(if (verifiedSuccess) AgentTaskEngine.State.CONTINUING else AgentTaskEngine.State.RECOVERING)
         responseMessage = if (verifiedSuccess) {
-            "Text entered and verified in the named input. Inspect the fresh screen; submit only by clicking the visible intended control when the user explicitly requested submission."
-        } else if (success && !isVerified && isBrowser) {
-            "NOT CONFIRMED: the text was sent but is NOT visible in the page input. Do NOT say it was typed and do NOT tap Generate. LOOK at the latest screen frame: if the prompt box still shows its placeholder, tap inside the prompt box ONCE, then call type_text again. If it fails twice, tell the user honestly."
-        } else if (success && !isVerified) {
-            "FAILED: Text input was attempted, but could NOT be verified in the input field. NEXT ACTION: Tap the input box directly to focus it, then retry."
-        } else if (isBrowser) {
-            "FAILED: No page input box was found (the address bar is never used). If this is the Flow homepage there is NO prompt box yet: tap '+ New project' first, wait for the editor, then call type_text."
+            "Draft verified in the selected field. Submission requires a separate explicit request."
         } else {
-            "FAILED: Could not type into input field. Tap the text field first, then call type_text."
+            "Could not verify the draft in the original field. Pause for review. Do not retry or submit automatically."
         }
-        stateSummary = groundingEngine.formatElementsSummary(elementsAfter, rootAfter)
 
         return@withContext TaskActionResult(
             success = verifiedSuccess,
@@ -1446,21 +1428,28 @@ class VisualTaskOrchestrator(
 
     // Never request a screenshot just to answer a label inspection.
     private fun readCurrentLabels(service: JarvisAccessibilityService): String? {
-        if (service !== JarvisAccessibilityService.instance) return null
         val lock = service.getSystemService(android.app.KeyguardManager::class.java) ?: return null
-        if (lock.isDeviceLocked || lock.isKeyguardLocked) return null
-        val revision = JarvisAccessibilityService.uiChanges.value.revision
-        val root = service.getActiveRootNode() ?: return null
-        val pkg = root.packageName?.toString() ?: return null
-        if (!ScreenPolicy.mayInspect(pkg, service.packageName)) return null
-        val elements = groundingEngine.scanScreen(root)
-        if (elements.isEmpty()) return null
-        val summary = groundingEngine.formatElementsSummary(elements, root)
-        val current = service.getActiveRootNode() ?: return null
-        if (service !== JarvisAccessibilityService.instance || lock.isDeviceLocked || lock.isKeyguardLocked ||
-            current.windowId != root.windowId || current.packageName?.toString() != pkg ||
-            JarvisAccessibilityService.uiChanges.value.revision != revision) return null
-        return summary
+        fun window(node: android.view.accessibility.AccessibilityNodeInfo, revision: Long): ScreenPolicy.Window? {
+            val observed = ScreenPolicy.Window(node.packageName?.toString().orEmpty(), node.windowId, revision)
+            return observed.takeIf {
+                ScreenPolicy.allowWindow(it, service.packageName, lock.isDeviceLocked || lock.isKeyguardLocked,
+                    service === JarvisAccessibilityService.instance)
+            }
+        }
+        return try {
+            val revision = JarvisAccessibilityService.uiChanges.value.revision
+            val root = service.getActiveRootNode() ?: return null
+            val initial = window(root, revision) ?: return null
+            val elements = groundingEngine.scanScreen(root)
+            if (elements.isEmpty()) return null
+            val summary = groundingEngine.formatElementsSummary(elements, root)
+            val current = service.getActiveRootNode() ?: return null
+            summary.takeIf { window(current, JarvisAccessibilityService.uiChanges.value.revision) == initial }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalStateException) {
+            null
+        }
     }
 
     private fun isTogglePhrase(phrase: String): Boolean {

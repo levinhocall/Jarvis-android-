@@ -65,5 +65,22 @@ for cycle in 1 2; do
   fi
   adb shell settings delete secure enabled_accessibility_services
   expect_log 'Accessibility disconnected'
+  if [[ "$cycle" = 2 ]]; then
+    for retry in {1..10}; do
+      adb shell run-as "$pkg" cat shared_prefs/accessibility_health.xml > "$RUNNER_TEMP/events.xml"
+      if python3 - "$RUNNER_TEMP/events.xml" <<'PY'
+import sys
+from xml.etree import ElementTree
+values = {e.get("name"): int(e.get("value")) for e in ElementTree.parse(sys.argv[1]).findall("long")}
+sys.exit(0 if values.get("unbound", 0) >= values.get("bound", 0) > 0 else 1)
+PY
+      then
+        echo "PASS connection and disconnect timestamps"
+        break
+      fi
+      if [[ "$retry" = 10 ]]; then exit 1; fi
+      sleep 1
+    done
+  fi
   echo "Cycle $cycle: binding stable without automatic microphone startup and disconnect observed"
 done
