@@ -1,0 +1,63 @@
+name: Android accessibility check
+on:
+  push:
+    branches: [main]
+    paths: ['Part 7/**', '.github/workflows/android-accessibility.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: 'Part 7'
+    steps:
+      - name: Fetch pinned Part 7 sources
+        working-directory: .
+        run: |
+          set -eu
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+          git sparse-checkout set --cone "Part 7"
+          git checkout --detach FETCH_HEAD
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Prepare Android 34 and build tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+          test "$(git hash-object gradle/wrapper/gradle-wrapper.jar)" = a4b76b9530d66f5e68d973ea569d8e19de379189
+      - name: Run tests and assemble debug APK
+        run: bash gradlew --no-daemon --max-workers=3 :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Verify APK and summarize tests
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          suites = [ElementTree.parse(f).getroot() for f in Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')]
+          assert any(s.attrib['name'].endswith('.AccessibilityStatusTest') for s in suites)
+          for s in suites:
+              print(s.attrib)
+          PY
+          cd app/build/outputs/apk/debug
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          "$tools/apksigner" verify --verbose --print-certs app-debug.apk
+          "$tools/aapt" dump badging app-debug.apk > "$RUNNER_TEMP/badging.txt"
+          head -1 "$RUNNER_TEMP/badging.txt"
+          grep -q "^package: name='com.jarvis.assistant'" "$RUNNER_TEMP/badging.txt"
+          sha256sum app-debug.apk
+      - name: Upload test APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: JARVIS-Accessibility
+          path: 'Part 7/app/build/outputs/apk/debug/app-debug.apk'
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Test service lifecycle on a disposable Android 16 emulator
+        run: bash ci/check-accessibility.sh

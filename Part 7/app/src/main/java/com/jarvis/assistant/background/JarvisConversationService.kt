@@ -588,7 +588,8 @@ class JarvisConversationService : Service() {
         // Robotic system announcements disabled; all speech is handled via natural Gemini Live neural audio.
     }
 
-    private fun ensureMicrophoneForegroundService() {
+    private fun ensureMicrophoneForegroundService(): Boolean {
+        if (!PermissionHelper.hasRecordAudioPermission(this)) return false
         val notification = buildNotification()
         var combinedTypes = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
@@ -601,22 +602,16 @@ class JarvisConversationService : Service() {
             combinedTypes = combinedTypes or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         }
 
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            try {
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification, combinedTypes)
-                Log.d("JarvisService", "startForeground elevated to types=$combinedTypes")
-            } catch (e: Exception) {
-                Log.w("JarvisService", "startForeground with combined types failed: ${e.message}")
-                try {
-                    startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-                } catch (_: Exception) {
-                    try {
-                        startForeground(NOTIFICATION_ID, notification)
-                    } catch (_: Exception) {}
-                }
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
             }
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+            true
+        } catch (e: RuntimeException) {
+            Log.w("JarvisService", "Voice foreground start rejected: " + e.javaClass.simpleName)
+            false
         }
     }
 
@@ -658,7 +653,10 @@ class JarvisConversationService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        ensureMicrophoneForegroundService()
+        if (!ensureMicrophoneForegroundService()) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         acquireWakeLock()
 
         when (intent?.action) {
@@ -3337,8 +3335,11 @@ class JarvisConversationService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         Log.i("JarvisService", "onTaskRemoved: App removed from recents. Keeping service alive in foreground.")
+        if (!ensureMicrophoneForegroundService()) {
+            stopSelf()
+            return
+        }
         acquireWakeLock()
-        ensureMicrophoneForegroundService()
         updateNotification()
         if (!_isSessionOn.value && !_isStandby.value) {
             enterStandby(announce = false)

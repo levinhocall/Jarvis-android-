@@ -1,6 +1,9 @@
 package com.jarvis.assistant.util
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ComponentName
+import android.view.accessibility.AccessibilityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -80,14 +83,26 @@ object PermissionHelper {
         }
     }
 
-    fun isAccessibilityServiceEnabled(context: Context): Boolean {
-        if (JarvisAccessibilityService.isRunning()) return true
-        val serviceName = "${context.packageName}/${JarvisAccessibilityService::class.java.canonicalName}"
-        val enabledServices = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return enabledServices.contains(serviceName)
+    // "Selected in Settings" can remain true while Android is restarting the service.
+    // Callers that perform actions must have a live binding.
+    fun isAccessibilityServiceEnabled(@Suppress("UNUSED_PARAMETER") context: Context): Boolean =
+        JarvisAccessibilityService.isRunning()
+
+    fun accessibilityStatus(context: Context): AccessibilityStatus {
+        val target = ComponentName(context, JarvisAccessibilityService::class.java)
+        val selected = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                .orEmpty().split(':').any { ComponentName.unflattenFromString(it) == target }
+        }.getOrNull()
+        val listed = runCatching {
+            context.getSystemService(AccessibilityManager::class.java)
+                ?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                ?.any { info ->
+                    val service = info.resolveInfo.serviceInfo
+                    ComponentName(service.packageName, service.name) == target
+                }
+        }.getOrNull()
+        return AccessibilityStatus.resolve(JarvisAccessibilityService.isRunning(), selected, listed)
     }
 
     fun openAccessibilitySettings(context: Context) {
@@ -96,8 +111,8 @@ object PermissionHelper {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-        } catch (e: Exception) {
-            // fallback
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(context, "Open Android Settings > Accessibility > JARVIS", android.widget.Toast.LENGTH_LONG).show()
         }
     }
 

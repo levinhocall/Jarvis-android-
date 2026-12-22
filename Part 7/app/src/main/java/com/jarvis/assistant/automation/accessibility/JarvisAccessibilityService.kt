@@ -40,6 +40,9 @@ class JarvisAccessibilityService : AccessibilityService() {
         var instance: JarvisAccessibilityService? = null
             private set
 
+        private val _connected = MutableStateFlow(false)
+        val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
         fun isRunning(): Boolean = instance != null
         fun isEnabled(): Boolean = instance != null
 
@@ -67,17 +70,8 @@ class JarvisAccessibilityService : AccessibilityService() {
             instance?.armWhatsAppDelete(forEveryone)
         }
 
-        data class ExtractedOtp(val code: String, val timestamp: Long, val senderPkg: String)
-        @Volatile
-        var latestExtractedOtp: ExtractedOtp? = null
-
-        fun getRecentOtp(): String? {
-            val otp = latestExtractedOtp ?: return null
-            if (System.currentTimeMillis() - otp.timestamp < 120_000L) { // valid for 2 minutes
-                return otp.code
-            }
-            return null
-        }
+        // Notification credentials must never be collected by Accessibility.
+        fun getRecentOtp(): String? = null
 
         suspend fun captureScreenBitmap(): Bitmap? {
             val s = instance ?: return null
@@ -205,26 +199,45 @@ class JarvisAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         Log.i(TAG, "JarvisAccessibilityService connected and active")
-        ensureJarvisServiceActive()
+        // Android binds us from Settings, often without mic permission or a visible
+        // activity. Voice standby is a separate, explicit user action.
+        _connected.value = true
+        recordBinding(true)
     }
 
-    private fun ensureJarvisServiceActive() {
-        try {
-            if (!com.jarvis.assistant.background.JarvisConversationService.isSessionOn.value &&
-                !com.jarvis.assistant.background.JarvisConversationService.isStandby.value) {
-                val intent = Intent(this, com.jarvis.assistant.background.JarvisConversationService::class.java).apply {
-                    action = com.jarvis.assistant.background.JarvisConversationService.ACTION_ENTER_STANDBY
-                }
-                androidx.core.content.ContextCompat.startForegroundService(this, intent)
-                Log.i(TAG, "JarvisAccessibilityService ensured JarvisConversationService is running in standby")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start JarvisConversationService from accessibility service: ${e.message}")
-        }
+    private fun recordBinding(bound: Boolean) {
+        getSharedPreferences("accessibility_health", MODE_PRIVATE).edit()
+            .putLong(if (bound) "bound" else "unbound", System.currentTimeMillis())
+            .apply()
+    }
+
+    private fun cancelPendingActions() {
+        handler.removeCallbacksAndMessages(null)
+        isWaitingForWhatsAppSend = false
+        pendingWhatsAppMessage = null
+        isWaitingForWhatsAppCall = false
+        isWaitingForWhatsAppDelete = false
+        isWaitingForYouTubePlay = false
+        isWaitingForYouTubeSubscribe = false
+        isWaitingForYouTubeFullscreen = false
+    }
+
+    private fun disconnect() {
+        cancelPendingActions()
+        if (instance !== this) return
+        instance = null
+        _connected.value = false
+        recordBinding(false)
+        Log.i(TAG, "Accessibility disconnected")
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        disconnect()
+        return super.onUnbind(intent)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        event ?: return
+        if (instance !== this || event == null) return
         val pkg = event.packageName?.toString().orEmpty()
         if (event.eventType in setOf(
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -234,27 +247,6 @@ class JarvisAccessibilityService : AccessibilityService() {
             )) {
             val previous = _uiChanges.value
             _uiChanges.value = UiChange(previous.revision + 1, pkg, event.eventType, System.currentTimeMillis())
-        }
-
-        // Auto-extract incoming OTP / verification codes from notifications (SMS, WhatsApp, banking)
-        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
-            try {
-                val texts = event.text
-                val fullText = texts.joinToString(" ")
-                if (fullText.isNotBlank()) {
-                    val otpRegex = Regex("""\b(?:OTP|code|verification|passcode|is|pin|password)[^\d]*(\d{4,8})\b""", RegexOption.IGNORE_CASE)
-                    val match = otpRegex.find(fullText) ?: Regex("""\b(\d{4,6})\b""").find(fullText)
-                    if (match != null) {
-                        val code = match.groupValues.lastOrNull { it.isNotBlank() && it.all { c -> c.isDigit() } }
-                        if (code != null && code.length in 4..8) {
-                            Log.i(TAG, "Auto-detected incoming OTP/code from notification ($pkg): $code")
-                            latestExtractedOtp = ExtractedOtp(code, System.currentTimeMillis(), pkg)
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.d(TAG, "Error inspecting notification for OTP: ${e.message}")
-            }
         }
 
         if (isWaitingForWhatsAppSend && (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b")) {
@@ -307,11 +299,12 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        cancelPendingActions()
         Log.w(TAG, "JarvisAccessibilityService interrupted")
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        disconnect()
         super.onDestroy()
     }
 
@@ -1216,7 +1209,7 @@ class JarvisAccessibilityService : AccessibilityService() {
      * Stops polling immediately after clicking to avoid clicking the microphone icon.
      */
     fun scheduleWhatsAppAutoSend() {
-        val mainHandler = Handler(Looper.getMainLooper())
+        val mainHandler = handler
         mainHandler.postDelayed(object : Runnable {
             var attempts = 0
             override fun run() {
@@ -1257,7 +1250,7 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     fun scheduleWhatsAppCallAutoTap(callType: String) {
         val isVideo = callType.lowercase().contains("video")
-        val mainHandler = Handler(Looper.getMainLooper())
+        val mainHandler = handler
         mainHandler.postDelayed(object : Runnable {
             var attempts = 0
             var callButtonTapped = false

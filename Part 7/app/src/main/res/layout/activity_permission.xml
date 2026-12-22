@@ -422,7 +422,7 @@
                     <Button
                         android:id="@+id/btnGrantAccessibility"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="48dp"
                         android:text="Grant"
                         android:textSize="12sp"
                         android:textStyle="bold"
@@ -434,9 +434,26 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:text="Essential for autonomous AI actions: allows Jarvis to tap buttons, search apps, type messages, and scroll hands-free on your screen."
+                    android:text="JARVIS can read screen content and perform taps, typing and scrolling. Turn it on only if you want these actions. Voice starts separately."
                     android:textColor="?attr/themeTextMuted"
                     android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvAccessibilityHistory"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:textColor="?attr/themeTextPrimary"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btnCheckAccessibility"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:layout_marginTop="10dp"
+                    android:text="Check connection"
+                    android:textAllCaps="false" />
             </LinearLayout>
 
             <!-- Bottom Action Buttons -->

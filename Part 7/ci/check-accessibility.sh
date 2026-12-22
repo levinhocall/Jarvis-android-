@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# This test only runs in a new, disposable, offline AVD on a GitHub-hosted runner.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" = true && "${RUNNER_ENVIRONMENT:-}" = github-hosted ]]
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+export ANDROID_AVD_HOME="$RUNNER_TEMP/jarvis-avds"
+mkdir -p "$ANDROID_AVD_HOME"
+image='system-images;android-36;google_apis;x86_64'
+sdkmanager "emulator" "$image"
+echo no | avdmanager create avd -n jarvisSmoke -k "$image"
+sudo chmod 666 /dev/kvm
+emulator -avd jarvisSmoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -port 5560 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+pid=$!
+trap 'kill "$pid" || true' EXIT
+export ANDROID_SERIAL=emulator-5560
+timeout 150 adb wait-for-device || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+for i in {1..100}; do
+  [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]] && break
+  sleep 2
+done
+[[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 ]]
+adb shell input keyevent 82
+adb install app/build/outputs/apk/debug/app-debug.apk
+pkg=com.jarvis.assistant
+service="$pkg/.automation.accessibility.JarvisAccessibilityService"
+adb shell am start -W -n "$pkg/.ui.home.MainActivity"
+adb shell input keyevent KEYCODE_HOME
+adb logcat -c
+expect_log() {
+  for i in {1..25}; do
+    if adb logcat -d -s JarvisAccessibility:I | grep -F "$1"; then return 0; fi
+    sleep 1
+  done
+  adb logcat -d -s AndroidRuntime:E ActivityManager:W JarvisAccessibility:I | tail -80
+  adb shell dumpsys accessibility | grep -i jarvis || true
+  exit 1
+}
+# Fixture has no accounts, credentials or permissions. Never change end-user settings.
+for cycle in 1 2; do
+  adb logcat -c
+  adb shell settings put secure enabled_accessibility_services "$service"
+  expect_log 'JarvisAccessibilityService connected and active'
+  before="$(adb shell pidof "$pkg")"
+  test -n "$before"
+  sleep 15
+  test "$before" = "$(adb shell pidof "$pkg")"
+  adb shell settings get secure enabled_accessibility_services | grep -F "$pkg"
+  adb shell dumpsys activity services "$pkg" > "$RUNNER_TEMP/services"
+  grep 'ServiceRecord.*JarvisAccessibilityService' "$RUNNER_TEMP/services"
+  if grep 'ServiceRecord.*JarvisConversationService' "$RUNNER_TEMP/services"; then exit 1; fi
+  adb shell settings delete secure enabled_accessibility_services
+  expect_log 'Accessibility disconnected'
+  echo "Cycle $cycle: binding stable without automatic microphone startup and disconnect observed"
+done

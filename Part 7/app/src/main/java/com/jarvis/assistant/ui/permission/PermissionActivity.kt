@@ -1,6 +1,16 @@
 package com.jarvis.assistant.ui.permission
 
 import android.Manifest
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService
+import com.jarvis.assistant.util.AccessibilityStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -58,6 +68,12 @@ class PermissionActivity : AppCompatActivity() {
             finish()
         }
         addExtraPermissionCards()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                JarvisAccessibilityService.connected.collect { updatePermissionStates() }
+            }
+        }
+        binding.btnCheckAccessibility.setOnClickListener { updatePermissionStates() }
 
         binding.btnGrantMic.setOnClickListener {
             if (!PermissionHelper.hasRecordAudioPermission(this)) {
@@ -105,9 +121,37 @@ class PermissionActivity : AppCompatActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        updatePermissionStates()
+    private var lastExit = ""
+    private var exitLookupStarted = false
+
+    private fun showAccessibilityHistory() {
+        val prefs = getSharedPreferences("accessibility_health", MODE_PRIVATE)
+        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM)
+        fun time(key: String) = prefs.getLong(key, 0L).takeIf { it > 0 }
+            ?.let { format.format(java.util.Date(it)) } ?: "No record"
+        binding.tvAccessibilityHistory.text = "Last connection: " + time("bound") +
+            "\nLast unbind: " + time("unbound") + lastExit
+        if (Build.VERSION.SDK_INT < 30 || exitLookupStarted) return
+        exitLookupStarted = true
+        lifecycleScope.launch {
+            val previous = withContext(Dispatchers.IO) {
+                runCatching {
+                    getSystemService(ActivityManager::class.java)
+                        ?.getHistoricalProcessExitReasons(packageName, 0, 5)
+                        ?.firstOrNull { it.processName == packageName }
+                }.getOrNull()
+            } ?: return@launch
+            val cause = when (previous.reason) {
+                ApplicationExitInfo.REASON_CRASH -> "Crash"
+                ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
+                ApplicationExitInfo.REASON_ANR -> "App unresponsive"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> "Low memory"
+                ApplicationExitInfo.REASON_USER_REQUESTED -> "User request"
+                else -> "Android reason " + previous.reason
+            }
+            lastExit = "\nPrevious app exit: " + cause + " (" + format.format(java.util.Date(previous.timestamp)) + ")"
+            showAccessibilityHistory()
+        }
     }
 
     private fun updatePermissionStates() {
@@ -115,13 +159,22 @@ class PermissionActivity : AppCompatActivity() {
         val hasLoc = PermissionHelper.hasLocationPermission(this)
         val hasNotif = PermissionHelper.hasNotificationPermission(this)
         val hasOverlay = PermissionHelper.hasOverlayPermission(this)
-        val hasA11y = PermissionHelper.isAccessibilityServiceEnabled(this)
+        val status = PermissionHelper.accessibilityStatus(this)
+        val hasA11y = status == AccessibilityStatus.CONNECTED
 
         updateCardState(hasMic, binding.tvStatusMic, binding.btnGrantMic)
         updateCardState(hasLoc, binding.tvStatusLocation, binding.btnGrantLocation)
         updateCardState(hasNotif, binding.tvStatusNotification, binding.btnGrantNotification)
         updateCardState(hasOverlay, binding.tvStatusOverlay, binding.btnGrantOverlay)
         updateCardState(hasA11y, binding.tvStatusAccessibility, binding.btnGrantAccessibility)
+        binding.tvStatusAccessibility.text = when (status) {
+            AccessibilityStatus.CONNECTED -> "Connected"
+            AccessibilityStatus.WAITING -> "Enabled, waiting for Android to connect"
+            AccessibilityStatus.OFF -> "Off in Android Settings"
+            AccessibilityStatus.UNKNOWN -> "Disconnected, check Android Settings"
+        }
+        binding.btnGrantAccessibility.text = "Settings"
+        showAccessibilityHistory()
         updateExtraPermission("contacts", PermissionHelper.hasContactsPermission(this))
         updateExtraPermission("phone", hasPermission(Manifest.permission.CALL_PHONE))
         updateExtraPermission("camera", hasPermission(Manifest.permission.CAMERA))
