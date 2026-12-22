@@ -42,12 +42,27 @@ for cycle in 1 2; do
   expect_log 'JarvisAccessibilityService connected and active'
   before="$(adb shell pidof "$pkg")"
   test -n "$before"
-  sleep 15
+  if [[ "$cycle" = 2 ]]; then
+    adb shell input keyevent KEYCODE_SLEEP
+    sleep 15
+    adb shell input keyevent KEYCODE_WAKEUP
+    adb shell wm dismiss-keyguard
+    sleep 2
+  else
+    sleep 15
+  fi
   test "$before" = "$(adb shell pidof "$pkg")"
   adb shell settings get secure enabled_accessibility_services | grep -F "$pkg"
   adb shell dumpsys activity services "$pkg" > "$RUNNER_TEMP/services"
   grep 'ServiceRecord.*JarvisAccessibilityService' "$RUNNER_TEMP/services"
   if grep 'ServiceRecord.*JarvisConversationService' "$RUNNER_TEMP/services"; then exit 1; fi
+  if [[ "$cycle" = 2 ]]; then
+    adb shell am start -W -n "$pkg/.ui.home.MainActivity"
+    python3 ci/check-local-chat.py
+    adb shell dumpsys activity services "$pkg" > "$RUNNER_TEMP/after-chat"
+    grep 'ServiceRecord.*JarvisAccessibilityService' "$RUNNER_TEMP/after-chat"
+    if grep 'ServiceRecord.*JarvisConversationService' "$RUNNER_TEMP/after-chat"; then exit 1; fi
+  fi
   adb shell settings delete secure enabled_accessibility_services
   expect_log 'Accessibility disconnected'
   echo "Cycle $cycle: binding stable without automatic microphone startup and disconnect observed"

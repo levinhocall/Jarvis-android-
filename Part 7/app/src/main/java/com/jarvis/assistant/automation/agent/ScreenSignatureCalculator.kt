@@ -9,6 +9,13 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 object ScreenSignatureCalculator {
 
+    private fun safeText(node: AccessibilityNodeInfo, description: Boolean): String {
+        if (!node.isVisibleToUser || node.isPassword || node.isEditable ||
+            node.className?.toString()?.contains("EditText", true) == true) return ""
+        val value = if (description) node.contentDescription else node.text
+        return com.jarvis.assistant.vision.ScreenPolicy.label(value?.take(512)?.toString().orEmpty())
+    }
+
     fun computeSignature(root: AccessibilityNodeInfo?): ScreenSignature {
         if (root == null) {
             return ScreenSignature(
@@ -31,12 +38,14 @@ object ScreenSignatureCalculator {
 
         val tempRect = Rect()
 
+        var remainingReads = 300
         while (queue.isNotEmpty() && count < 300) {
             val node = queue.removeFirst()
+            if (node.isPassword || !node.isVisibleToUser) continue
             count++
 
-            val text = node.text?.toString()?.trim() ?: ""
-            val desc = node.contentDescription?.toString()?.trim() ?: ""
+            val text = safeText(node, false)
+            val desc = safeText(node, true)
             val viewId = node.viewIdResourceName?.toString() ?: ""
             val isClickable = node.isClickable
             val isEditable = node.isEditable
@@ -59,6 +68,7 @@ object ScreenSignatureCalculator {
             hash = 31 * hash + tempRect.centerY()
 
             for (i in 0 until node.childCount) {
+                if (remainingReads-- <= 0) break
                 val child = node.getChild(i)
                 if (child != null) {
                     queue.add(child)
@@ -81,8 +91,8 @@ object ScreenSignatureCalculator {
     fun computeElementKey(node: AccessibilityNodeInfo): String {
         val rect = Rect()
         node.getBoundsInScreen(rect)
-        val text = node.text?.toString() ?: ""
-        val desc = node.contentDescription?.toString() ?: ""
+        val text = safeText(node, false)
+        val desc = safeText(node, true)
         val id = node.viewIdResourceName ?: ""
         return "${id}_${text}_${desc}_(${rect.left},${rect.top})"
     }

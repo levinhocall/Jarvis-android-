@@ -1,0 +1,52 @@
+# JARVIS Android | Part 7
+
+Active phase **A** · 23 Dec 2026 IST · main · Personal Android build
+
+Previous automated baseline [3a93476](https://github.com/levinhocall/Jarvis-android-/actions/runs/51151574229) passed eight unit tests and two Android 16 emulator bind/disconnect cycles. The reported physical phone switch-off is still open. The new tests below need their own run on the exact commit. Only hand over one private test APK after Z.
+
+## Phase A
+
+| Area | Implemented so far | Remaining acceptance work |
+| --- | --- | --- |
+| A1 Task execution | Serialized actions, cancellation revision and stale result checks | Exercise duplicate requests, replacement and interruptions in a full workflow |
+| A2 Accessibility | Connection state separate from permission, independent of microphone startup | Confirm OS toggle vs unbound service vs process exit with redacted on-device diagnostics |
+| A3 Lifecycle | Disconnect invalidates pending work. CI adds screen sleep and wake | Test process loss, reconnect and reboot without automatically resuming actions |
+| A4 Screen understanding | Bounded inspection with sensitive field filtering and window guards | Check editable, protected and rapidly replaced screens in synthetic fixtures |
+| A5 Target selection | Partial semantic targeting | Test duplicate labels, dynamic lists and explicitly shared image OCR fallback |
+| A6 Actions | Local status, time, settings and previewed YouTube search in Chat. Live draft preserved when offline | Add step verification, scoped confirmations, timeout and partial-result handling |
+| A7 Recovery | Stop in Chat, final transcript and task executor. Pending requests invalidated on disconnect | Cover Stop during screen changes, delayed callbacks and external actions already dispatched |
+| A8 Reliability | CI unit, build, signature and emulator checks | Measure latency, resource use and longer locked/background sessions. Retain physical-device gate |
+
+Next batch should use the exact main CI result, repair any failing checks first, then add the A2/A3 diagnosis timeline and A4–A6 synthetic fixtures. Keep pending device checks visible while continuing independent work. No need to repeat repository discovery.
+
+## Remaining roadmap
+
+All rows are open. Existing features count only after integration and tests. 
+
+| Phase | Acceptance goal |
+| --- | --- |
+| B | Route intents locally or to a chosen AI provider with clear fallback and timeouts |
+| C | Chat history, editing, retry, cancellation and drafts through rotation and offline use |
+| D | Opt-in local memory with inspect, edit, export and delete |
+| E | Echo control, audio focus, interruptions and headset routing |
+| F | Dismissible floating assistant and explicit permission handling |
+| G | GitHub project selection, change review, approved commits and CI results |
+| H | Hindi, English and Hinglish command and speech test sets |
+| I | User-selected camera and image input with local OCR, redaction and explicit sharing |
+| J | Editable personality, language and tone with reset |
+| K | Research with source links, date checks and uncertainty |
+| L | Two-way live conversation, pause, reconnect and interruption |
+| M | Multi-step plans with review, checkpoints, cancellation and verified outcomes |
+| N | Opt-in notification summaries with app filters and private lock screen |
+| O | Offline availability, model storage and graceful network transitions |
+| P | Device controls via Android-supported intents with state feedback |
+| Q | Regression tests across versions, permissions and resource limits |
+| R | Recovery after interruption without replaying side effects |
+| S | Privacy checks across screen context, logs, storage and network |
+| T | Per-tool review, least privilege, revocation and action receipts |
+| U | Accessible polished orb, chat and navigation with reduced motion |
+| V | Optional wake and speech recognition with visible mic state and measured accuracy |
+| W | Reviewed browser navigation and form drafts with manual sensitive steps |
+| X | Cross-app handoffs with package, window and outcome checks |
+| Y | Editable learned routines with explicit save and forget |
+| Z | End-to-end regression, performance, signature, install and upgrade verification, private delivery of a single APK and phone test checklist |

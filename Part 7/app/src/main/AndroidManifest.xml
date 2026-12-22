@@ -28,6 +28,11 @@
 
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 
+    <queries>
+        <intent><action android:name="android.settings.WIFI_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.BLUETOOTH_SETTINGS" /></intent>
+    </queries>
+
     <application
         android:name=".JarvisApp"
         android:allowBackup="false"

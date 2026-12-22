@@ -1,6 +1,5 @@
 package com.jarvis.assistant.automation.agent
 
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -16,7 +15,6 @@ import java.util.concurrent.atomic.AtomicLong
  * preventing race conditions, overlapping gestures, and corrupted UI states.
  */
 object SerializedActionExecutor {
-    private const val TAG = "SerializedActionExec"
     private val mutex = Mutex()
     private val isCancelled = AtomicBoolean(false)
     private val taskGeneration = AtomicLong(0L)
@@ -25,7 +23,7 @@ object SerializedActionExecutor {
         get() = mutex.isLocked
 
     fun cancelAllPendingActions() {
-        Log.w(TAG, "Cancelling all active/pending UI actions")
+
         isCancelled.set(true)
         taskGeneration.incrementAndGet()
     }
@@ -55,41 +53,18 @@ object SerializedActionExecutor {
         // cannot accidentally revive an older queued mutation.
         val submittedGeneration = expectedGeneration ?: taskGeneration.get()
         return withContext(Dispatchers.IO) {
-        if (isCancelled.get() || submittedGeneration != taskGeneration.get()) {
-            Log.w(TAG, "Action '$actionName' rejected: Task is cancelled")
-            return@withContext null
-        }
-
-        val startTime = System.currentTimeMillis()
-        Log.d(TAG, "Requesting lock for UI action: '$actionName'")
-
-        mutex.withLock {
-            if (isCancelled.get() || submittedGeneration != taskGeneration.get()) {
-                Log.w(TAG, "Action '$actionName' aborted after lock acquisition: Task is cancelled")
-                return@withLock null
-            }
-
-            Log.i(TAG, ">>> STARTING SERIALIZED ACTION: '$actionName'")
-            try {
-                val result = withTimeoutOrNull(timeoutMs) {
-                    block()
+            if (isCancelled.get() || submittedGeneration != taskGeneration.get()) return@withContext null
+            mutex.withLock {
+                if (isCancelled.get() || submittedGeneration != taskGeneration.get()) return@withLock null
+                try {
+                    val result = withTimeoutOrNull(timeoutMs) { block() }
+                    result?.takeIf { !isCancelled.get() && submittedGeneration == taskGeneration.get() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
-
-                val elapsed = System.currentTimeMillis() - startTime
-                if (result == null) {
-                    Log.e(TAG, "!!! ACTION TIMED OUT after ${elapsed}ms: '$actionName'")
-                } else {
-                    Log.i(TAG, "<<< COMPLETED ACTION '$actionName' in ${elapsed}ms")
-                }
-                return@withLock result
-            } catch (e: CancellationException) {
-                Log.w(TAG, "Action '$actionName' was cancelled: ${e.message}")
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Exception during action '$actionName': ${e.message}", e)
-                return@withLock null
             }
-        }
         }
     }
 }

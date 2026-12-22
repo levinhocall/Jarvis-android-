@@ -1,6 +1,5 @@
 package com.jarvis.assistant.automation.agent
 
-import android.util.Log
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,7 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 
 /** Authoritative in-process state for the active, user-requested accessibility task. */
 object AgentTaskEngine {
-    private const val TAG = "AgentTaskEngine"
+    private val terminal = setOf(State.COMPLETED, State.FAILED, State.CANCELLED)
 
     enum class State {
         IDLE, UNDERSTANDING, PLANNING, OBSERVING, RESOLVING_TARGET, ACTING,
@@ -77,6 +76,7 @@ object AgentTaskEngine {
         if (current != null && current.status !in setOf(State.COMPLETED, State.FAILED, State.CANCELLED)) {
             if (goal.isBlank() || current.normalizedGoal == normalize(goal)) return current
         }
+        current?.let { if (it.status !in terminal) it.cancellationRequested = true }
         val actionGeneration = SerializedActionExecutor.startNewTask()
         val normalized = normalize(goal)
         val taskScope = when {
@@ -104,6 +104,7 @@ object AgentTaskEngine {
             context.pendingSteps.addAll(titles.drop(1))
             active = context
             _isPaused.value = false
+            _controlRevision.value += 1
             resumeObservationRequired = false
             startNextReady(context)
             publish(context)
@@ -127,36 +128,46 @@ object AgentTaskEngine {
     /** The single task-owned gate for every serialized accessibility/UI mutation. */
     suspend fun executeUiMutation(action: String, operation: suspend () -> Boolean): Boolean {
         val context = active
-        if (context?.cancellationRequested == true) return false
-        if (context?.status == State.BLOCKED) return false
-        if (!awaitIfRunnable()) return false
+        if (!awaitIfRunnable() || !mayAct(context)) return false
+        val control = _controlRevision.value
+        if (!mayAct(context)) return false
         if (context != null && resumeObservationRequired) {
             val expectedBeforePause = context.currentScreenSignature
             val service = com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService.instance
             val root = service?.getActiveRootNode()
             if (root == null) return false
             val freshSignature = ScreenSignatureCalculator.computeSignature(root)
-            observe(freshSignature, root.packageName?.toString(), "Fresh accessibility observation after resume")
-            resumeObservationRequired = false
-            if (expectedBeforePause != null && !freshSignature.isEquivalentTo(expectedBeforePause)) {
-                context.lastAction = action
-                context.lastActionResult = "Action rejected because the UI changed while paused; target must be resolved again from the fresh screen"
-                context.lastActionVerified = false
-                context.status = State.REPLANNING
-                context.recoveryCount++
-                publish(context)
-                return false
+            synchronized(this) {
+                if (!mayAct(context) || control != _controlRevision.value ||
+                    service !== com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService.instance) return false
+                observe(freshSignature, root.packageName?.toString(), "Fresh accessibility observation after resume")
+                resumeObservationRequired = false
+                if (expectedBeforePause != null && !freshSignature.isEquivalentTo(expectedBeforePause)) {
+                    context.lastAction = action
+                    context.lastActionResult = "Action rejected because the UI changed while paused; target must be resolved again from the fresh screen"
+                    context.lastActionVerified = false
+                    context.status = State.REPLANNING
+                    context.recoveryCount++
+                    publish(context)
+                    return false
+                }
             }
         }
-        context?.let { if (it.status !in setOf(State.COMPLETED, State.FAILED, State.CANCELLED)) it.status = State.ACTING }
+        synchronized(this) {
+            if (!mayAct(context) || control != _controlRevision.value) return false
+            context?.status = State.ACTING
+        }
         val executed = SerializedActionExecutor.execute(
             action,
             expectedGeneration = context?.actionGeneration,
-            block = { if (awaitIfRunnable()) operation() else false }
+            block = {
+                // A target chosen before Pause, Stop or task replacement cannot be replayed.
+                if (control == _controlRevision.value && mayAct(context)) operation() else false
+            }
         ) == true
         if (!executed && context != null && !context.cancellationRequested) {
             synchronized(this) {
-                active?.takeIf { it.taskId == context.taskId }?.let {
+                active?.takeIf { mayAct(context) && control == _controlRevision.value }?.let {
                     it.consecutiveFailureCount++
                     it.lastAction = action
                     it.lastActionResult = "UI mutation was rejected, cancelled, or failed before verification"
@@ -166,13 +177,13 @@ object AgentTaskEngine {
             }
         }
         publishIfCurrent(context)
-        return executed
+        return executed && mayAct(context) && control == _controlRevision.value
     }
 
     @Synchronized
     fun setState(state: State) {
         active?.let {
-            if (!it.cancellationRequested) {
+            if (!it.cancellationRequested && it.status !in terminal) {
                 it.status = state
                 val step = it.steps.firstOrNull { step -> step.stepId == it.currentStepId }
                 val stepStatus = when (state) {
@@ -198,6 +209,7 @@ object AgentTaskEngine {
     @Synchronized
     fun observe(signature: ScreenSignature?, packageName: String?, summary: String? = null) {
         val context = active ?: return
+        if (context.cancellationRequested || context.status in terminal) return
         context.previousScreenSignature = context.currentScreenSignature
         context.currentScreenSignature = signature
         context.currentApp = packageName
@@ -212,6 +224,7 @@ object AgentTaskEngine {
     @Synchronized
     fun recordAction(action: String, result: String, verified: Boolean) {
         val context = active ?: return
+        if (context.cancellationRequested || context.status in terminal) return
         context.lastAction = action
         context.lastActionResult = result
         context.lastActionVerified = verified
@@ -222,8 +235,15 @@ object AgentTaskEngine {
         publish(context)
     }
 
+    @Synchronized
     fun requestCancellation() {
+        SerializedActionExecutor.cancelAllPendingActions()
         val context = active ?: return
+        if (context.status in terminal) return
+        context.completionEvidence = CompletionEvidence.CANCELLED
+        context.finalVerificationResult = null
+        context.completionEvidenceDetail = null
+        resumeObservationRequired = false
         context.cancellationRequested = true
         context.status = State.CANCELLED
         _isPaused.value = false
@@ -234,20 +254,24 @@ object AgentTaskEngine {
                 context.steps[index] = step.copy(status = TaskStepStatus.CANCELLED, failureReason = "Task cancelled")
             }
         }
-        SerializedActionExecutor.cancelAllPendingActions()
         publish(context)
-        Log.i(TAG, "Task ${context.taskId} cancellation requested")
     }
 
     @Synchronized
     fun finish(state: State, reason: String? = null): Boolean {
         val context = active ?: return false
+        if (context.cancellationRequested || context.status in terminal) return false
         val bulkEndVerified = context.taskScope == TaskScope.ALL_MATCHING &&
             context.completionEvidence == CompletionEvidence.END_REACHED &&
             context.processedItemSignatures.isNotEmpty()
         if (state == State.COMPLETED && context.completionEvidence != CompletionEvidence.VERIFIED_GOAL && !bulkEndVerified) {
             context.failureReason = "Completion rejected: local goal evidence is ${context.completionEvidence}."
             return false
+        }
+        if (state == State.CANCELLED) { requestCancellation(); return true }
+        if (state in terminal || state == State.BLOCKED) {
+            _isPaused.value = false
+            _controlRevision.value += 1
         }
         context.status = state
         context.failureReason = reason
@@ -271,6 +295,7 @@ object AgentTaskEngine {
 
     fun isCancelled(): Boolean = active?.cancellationRequested == true
 
+    @Synchronized
     fun pauseTask(): Boolean {
         val context = active ?: return false
         if (context.status in setOf(State.COMPLETED, State.FAILED, State.CANCELLED, State.BLOCKED)) return false
@@ -281,6 +306,7 @@ object AgentTaskEngine {
         return true
     }
 
+    @Synchronized
     fun resumeTask(): Boolean {
         val context = active ?: return false
         if (!_isPaused.value || context.cancellationRequested) return false
@@ -310,12 +336,20 @@ object AgentTaskEngine {
         return true
     }
 
+    @Synchronized
+    private fun mayAct(owner: Context?): Boolean =
+        active === owner && !_isPaused.value && (owner == null ||
+            (!owner.cancellationRequested && owner.status !in terminal && owner.status != State.BLOCKED))
+
     suspend fun awaitIfRunnable(): Boolean {
-        while (_isPaused.value && !isCancelled()) {
-            val observedRevision = _controlRevision.value
-            _controlRevision.first { it != observedRevision }
+        val owner = active
+        while (true) {
+            // Read the revision first so a resume between the check and first() wakes us.
+            val observed = _controlRevision.value
+            if (owner !== active || owner?.cancellationRequested == true) return false
+            if (!_isPaused.value) return mayAct(owner)
+            _controlRevision.first { it != observed }
         }
-        return !isCancelled()
     }
 
     /** One engine-owned, non-recursive loop for an app-side deterministic workflow. */
@@ -361,6 +395,7 @@ object AgentTaskEngine {
     fun markItemProcessed(identity: String, verified: Boolean): Boolean {
         if (!verified || identity.isBlank()) return false
         val context = active ?: return false
+        if (context.cancellationRequested || context.status in terminal) return false
         if (!context.processedItemSignatures.add(identity)) return false
         context.processedItemIds.add(identity)
         publish(context)
@@ -369,7 +404,7 @@ object AgentTaskEngine {
 
     @Synchronized
     fun recordCompletionEvidence(evidence: CompletionEvidence, detail: String) {
-        active?.let {
+        active?.takeIf { !it.cancellationRequested && it.status !in terminal }?.let {
             it.completionEvidence = evidence
             it.completionEvidenceDetail = detail
             it.finalVerificationResult = detail.takeIf { evidence == CompletionEvidence.VERIFIED_GOAL || evidence == CompletionEvidence.END_REACHED }
@@ -380,6 +415,7 @@ object AgentTaskEngine {
     @Synchronized
     fun replacePlan(titles: List<String>) {
         val context = active ?: return
+        if (context.cancellationRequested || context.status in terminal) return
         val preserved = context.steps.filter { it.status == TaskStepStatus.COMPLETED }
         val completedTitles = preserved.map { it.title }.toSet()
         val plan = (preserved.map { it.title } + titles.filterNot { it in completedTitles }).distinct()
@@ -408,6 +444,7 @@ object AgentTaskEngine {
     @Synchronized
     fun updateActivity(activity: String, state: State = State.OBSERVING) {
         val context = active ?: return
+        if (context.cancellationRequested || context.status in terminal) return
         context.currentStep = activity
         context.lastObservation = activity
         context.status = state
@@ -422,6 +459,7 @@ object AgentTaskEngine {
     @Synchronized
     fun completeStepByTitle(title: String, result: String, verified: Boolean): Boolean {
         val context = active ?: return false
+        if (context.cancellationRequested || context.status in terminal) return false
         val step = context.steps.firstOrNull { it.title.equals(title, ignoreCase = true) } ?: return false
         if (!verified) {
             replaceStep(context, step.copy(status = TaskStepStatus.RECOVERING, actualResult = result, failureReason = result))
@@ -444,6 +482,7 @@ object AgentTaskEngine {
     @Synchronized
     fun failCurrentStep(reason: String, blocked: Boolean = false) {
         val context = active ?: return
+        if (context.cancellationRequested || context.status in terminal) return
         val current = context.steps.firstOrNull { it.stepId == context.currentStepId }
         if (current != null && current.status != TaskStepStatus.COMPLETED) {
             replaceStep(context, current.copy(
@@ -462,6 +501,7 @@ object AgentTaskEngine {
     @Synchronized
     fun recordVerifiedStep(action: String, result: String, verified: Boolean) {
         val context = active ?: return
+        if (context.cancellationRequested || context.status in terminal) return
         context.lastAction = action
         context.lastActionResult = result
         context.lastActionVerified = verified

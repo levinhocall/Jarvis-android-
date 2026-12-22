@@ -216,16 +216,21 @@ class JarvisConversationService : Service() {
         /** True while a foreground instance of this service exists in any mode. */
         fun isServiceRunning(): Boolean = activeInstance != null
 
-        fun sendTextMessage(text: String) {
-            val instance = activeInstance ?: return
-            instance.liveWebSocket?.sendClientContent(text)
+        fun sendTextMessage(text: String): Boolean {
+            val instance = activeInstance ?: return false
+            if (!liveWebSocketReady(instance) || instance.liveWebSocket?.sendClientContent(text) != true) return false
             JarvisApp.instance.chatRepository.addTurn(text, "")
+            return true
         }
 
         fun cancelActiveTaskFromOverlay() {
             val service = activeInstance
-            if (service != null) service.cancelAllActiveTools()
-            else com.jarvis.assistant.automation.agent.AgentTaskEngine.requestCancellation()
+            if (service != null) {
+                service.stopAutomation()
+            } else {
+                com.jarvis.assistant.automation.agent.AgentTaskEngine.requestCancellation()
+                com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService.instance?.cancelPendingActions()
+            }
         }
     }
 
@@ -444,7 +449,20 @@ class JarvisConversationService : Service() {
     /**
      * Immediately aborts all running and pending tool executions, resetting the automation loop.
      */
+    private val toolRevision = java.util.concurrent.atomic.AtomicLong()
+
+    private fun stopAutomation() {
+        autonomousHardStop = true
+        pendingGenericCommand = null
+        autonomousWaitingForUser = false
+        autonomousTaskGoal = ""
+        cancelAllActiveTools()
+    }
+
     fun cancelAllActiveTools() {
+        toolRevision.incrementAndGet()
+        pendingToolCalls.clear()
+        com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService.instance?.cancelPendingActions()
         Log.i("JarvisService", "cancelAllActiveTools: Aborting all active and pending tool calls (${activeToolJobs.size} jobs)")
         com.jarvis.assistant.automation.agent.AgentTaskEngine.requestCancellation()
         isAutonomousContinuationTurn = false
@@ -470,7 +488,7 @@ class JarvisConversationService : Service() {
     }
 
     // Pending tool call queue: tool calls are queued when owner voice verification hasn't completed yet
-    private data class PendingToolCall(val callId: String, val name: String, val args: JSONObject)
+    private data class PendingToolCall(val callId: String, val name: String, val args: JSONObject, val revision: Long)
     private val pendingToolCalls = java.util.concurrent.ConcurrentLinkedQueue<PendingToolCall>()
 
     /** Real-time video and audio are concurrent input modalities in Gemini Live. */
@@ -746,6 +764,7 @@ class JarvisConversationService : Service() {
 
         _liveError.value = null
 
+        autonomousHardStop = false
         _isSessionOn.value = true
         _isStandby.value = false
         lastResponseTimedOut = false
@@ -950,10 +969,7 @@ class JarvisConversationService : Service() {
                             lastResponseTimedOut = false
                             updateNotification()
                             val userText = currentTurnUserText.toString().lowercase(Locale.ROOT)
-                            if (isStopCommand(userText)) {
-                                Log.i("JarvisService", "Detected explicit stop/cancel in user speech: '$userText'. Aborting all tasks.")
-                                cancelAllActiveTools()
-                            }
+                            // Partial speech can still become "stop motion". Process Stop on the final turn.
                             if (isExplicitStandbyCommand(userText)) {
                                 Log.i("JarvisService", "Detected explicit background / standby command in user speech: '$userText'")
                                 minimizeToHomeScreen()
@@ -1071,6 +1087,7 @@ class JarvisConversationService : Service() {
                             }
 
                             val userUtterance = currentTurnUserText.toString().trim()
+                            if (isStopCommand(userUtterance)) stopAutomation()
                             if (userUtterance.isNotEmpty()) {
                                 app.memoryManager.learnPreferencesFromConversation(userUtterance)
                             }
@@ -1083,9 +1100,8 @@ class JarvisConversationService : Service() {
                                     assistantText.contains("i'm not sure")
 
                             // Only run fallback if Gemini Live did NOT call a tool AND did not express confusion
-                            if (!hasExecutedCommandInCurrentTurn && !isConfused) {
+                            if (!hasExecutedCommandInCurrentTurn && !isConfused && !autonomousHardStop) {
                                 checkAndExecuteCommand(userUtterance)
-                                checkAssistantTextForCommands(currentTurnAssistantText.toString())
                             }
 
                             // Reset verification flag for the next conversational turn
@@ -1300,16 +1316,21 @@ class JarvisConversationService : Service() {
                         }
 
                         override fun onToolCall(callId: String, name: String, args: JSONObject) {
+                            val revision = toolRevision.get()
+                            if (autonomousHardStop || !_isSessionOn.value) {
+                                liveWebSocket?.sendToolResponse(callId, name, JSONObject().put("error", "Stopped by owner"))
+                                return
+                            }
                             val isLeaseActive = (System.currentTimeMillis() - lastOwnerVerifiedTimestamp) < 120_000L
                             val hasNoIncomingSpeech = !hasSpeechInCurrentUtterance && currentTurnUserText.isEmpty()
                             val isOwnerVerifiedOrAutonomous = isCurrentTurnOwnerVoiceVerified || isLeaseActive || hasNoIncomingSpeech || isAutonomousTaskRunning
 
                             if (preferences.isOwnerVoiceEnabled && preferences.hasOwnerVoiceProfile() && !isOwnerVerifiedOrAutonomous) {
                                 Log.w("JarvisService", "QUEUED tool call '$name' (callId=$callId): Owner verification pending, will execute after silence detection confirms speaker.")
-                                pendingToolCalls.add(PendingToolCall(callId, name, args))
+                                pendingToolCalls.add(PendingToolCall(callId, name, args, revision))
                                 return
                             }
-                            handleToolCallExecution(callId, name, args)
+                            handleToolCallExecution(callId, name, args, revision)
                         }
                     }
                 ).apply {
@@ -1582,7 +1603,6 @@ class JarvisConversationService : Service() {
     }
 
     private var lastHandledCommandText = ""
-    private var lastHandledAssistantCommand = ""
     @Volatile
     private var hasExecutedCommandInCurrentTurn = false
     @Volatile
@@ -1598,13 +1618,13 @@ class JarvisConversationService : Service() {
      * Executes a tool call from Gemini. Called both from the direct onToolCall path
      * (when owner is already verified) and from processPendingToolCalls (after verification completes).
      */
-    private fun handleToolCallExecution(callId: String, name: String, args: JSONObject) {
+    private fun handleToolCallExecution(callId: String, name: String, args: JSONObject, revision: Long) {
         val job = serviceScope.launch(Dispatchers.IO) {
             val thisJob = coroutineContext[Job]
             if (thisJob != null) activeToolJobs.add(thisJob)
             try {
                 toolExecutionMutex.withLock {
-                    if (!isActive) return@withLock
+                    if (!isActive || revision != toolRevision.get() || autonomousHardStop || !_isSessionOn.value) return@withLock
                     isExecutingTool = true
                     try {
                         withTimeout(automationToolTimeoutMs()) {
@@ -2322,8 +2342,6 @@ class JarvisConversationService : Service() {
                             blocked = result.optBoolean("requires_confirmation", false)
                         )
                     }
-                    val recentOtp = com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService.getRecentOtp()
-                    val otpNotice = if (recentOtp != null) " [SYSTEM OTP DETECTED: '$recentOtp']" else ""
                     val goalObj = com.jarvis.assistant.automation.agent.TaskGoal.fromUserUtterance(autonomousTaskGoal)
                     val bulkNotice = if (goalObj.isBulkAction) " [PERSISTENT BULK ACTION MODE: Goal involves '${goalObj.bulkKeywords.joinToString()}'. Process ALL matching items by scrolling down iteratively! Do NOT declare completion after only one screen.]" else ""
                     result.put("step_number", autonomousStepCount)
@@ -2346,11 +2364,11 @@ class JarvisConversationService : Service() {
                         result.put("system_directive", "HARD STOP: you are repeating actions or failing repeatedly. Do NOT call any more tools. Tell the user honestly, in one or two short sentences, what you actually completed and what went wrong (do NOT claim success), then wait for their next instruction.")
                     } else if (toolSuccess) {
                         result.put("autonomous_status", "EXECUTED")
-                        result.put("system_directive", "AUTONOMOUS STEP $autonomousStepCount EXECUTED. OVERARCHING GOAL: '$autonomousTaskGoal'$otpNotice$bulkNotice. MANDATE: Inspect the screen. If the OVERARCHING GOAL is not yet 100% finished on screen, you MUST IMMEDIATELY take the next concrete action (click, type, scroll, wait for install/open). NEVER ABANDON THE TASK MID-WAY! NEVER call task_completed until the ultimate goal is fully achieved on screen!")
+                        result.put("system_directive", "AUTONOMOUS STEP $autonomousStepCount EXECUTED. OVERARCHING GOAL: '$autonomousTaskGoal'$bulkNotice. MANDATE: Inspect the screen. If the OVERARCHING GOAL is not yet 100% finished on screen, you MUST IMMEDIATELY take the next concrete action (click, type, scroll, wait for install/open). NEVER ABANDON THE TASK MID-WAY! NEVER call task_completed until the ultimate goal is fully achieved on screen!")
                     } else {
                         result.put("autonomous_status", "FAILED")
                         val failMsg = result.optString("message", "Action failed")
-                        result.put("system_directive", "CRITICAL WARNING: STEP $autonomousStepCount FAILED ($failMsg)$otpNotice. You MUST NOT claim the action succeeded, do NOT say you completed it, and do NOT call task_completed! Either retry the action, tap the field to focus it first, or truthfully inform the user.")
+                        result.put("system_directive", "CRITICAL WARNING: STEP $autonomousStepCount FAILED ($failMsg). You MUST NOT claim the action succeeded, do NOT say you completed it, and do NOT call task_completed! Either retry the action, tap the field to focus it first, or truthfully inform the user.")
                     }
                 }
 
@@ -2509,20 +2527,8 @@ class JarvisConversationService : Service() {
         return false to latestSummary
     }
 
-    private fun isStopCommand(text: String): Boolean {
-        val clean = text.lowercase(Locale.ROOT).trim()
-        val patterns = listOf(
-            "stop", "ruk jao", "ruko", "cancel", "abort", "pause",
-            "bas karo", "thahar", "hold on", "ruk ja", "band karo"
-        )
-        val matched = patterns.firstOrNull { containsPhrase(clean, it) } ?: return false
-        val matchIndex = clean.indexOf(matched)
-        val precedingWords = clean.take(matchIndex).trim().split(Regex("\\s+")).takeLast(3)
-        if (precedingWords.any { it in setOf("not", "dont", "don't", "never", "without", "mat", "nahi") }) {
-            return false
-        }
-        return true
-    }
+    private fun isStopCommand(text: String) =
+        com.jarvis.assistant.automation.command.LocalRequest.parse(text) == com.jarvis.assistant.automation.command.LocalRequest.Stop
 
     /**
      * Processes all queued tool calls after speaker verification completes.
@@ -2535,7 +2541,7 @@ class JarvisConversationService : Service() {
             val tc = pending
             if (verified) {
                 Log.i("JarvisService", "EXECUTING queued tool call '${tc.name}' (callId=${tc.callId}): Owner verified.")
-                handleToolCallExecution(tc.callId, tc.name, tc.args)
+                handleToolCallExecution(tc.callId, tc.name, tc.args, tc.revision)
             } else {
                 Log.w("JarvisService", "REJECTED queued tool call '${tc.name}' (callId=${tc.callId}): Speaker is NOT verified owner.")
                 liveWebSocket?.sendToolResponse(tc.callId, tc.name, JSONObject().put("error", "Access denied: Voice does not match owner."))
@@ -2548,12 +2554,8 @@ class JarvisConversationService : Service() {
         val cleanSpeech = userSpeech.trim()
         if (cleanSpeech.isBlank()) return
 
-        if (cleanSpeech.lowercase(Locale.ROOT).matches(Regex(".*\\b(stop|cancel task|cancel automation|bas karo|ruk jao)\\b.*"))) {
-            com.jarvis.assistant.automation.agent.AgentTaskEngine.requestCancellation()
-            autonomousLoopJob?.cancel()
-            activeToolJobs.forEach { it.cancel() }
-            activeToolJob?.cancel()
-            isAutonomousTaskRunning = false
+        if (isStopCommand(cleanSpeech)) {
+            stopAutomation()
             lastHandledCommandText = cleanSpeech
             announce("Okay, I stopped the current task.")
             return
@@ -2565,7 +2567,6 @@ class JarvisConversationService : Service() {
             return
         }
 
-        Log.d("JarvisService", "checkAndExecuteCommand: '$cleanSpeech'")
 
         val app = application as? JarvisApp ?: return
         val isAwaitingConfirm = app.whatsAppAssistant.hasPendingDraft() || pendingGenericCommand != null
@@ -2610,7 +2611,7 @@ class JarvisConversationService : Service() {
             }
 
             lastHandledCommandText = cleanSpeech
-            Log.i("JarvisService", "USER TEXT → Detected command [${parsed.matchedPattern}] confidence=${parsed.confidence}: $cmd")
+            Log.i("JarvisService", "USER TEXT → Detected command [${parsed.matchedPattern}] confidence=${parsed.confidence}")
             executeDetectedCommand(cmd, cleanSpeech)
         } else {
             Log.d("JarvisService", "No command match from user text (confidence=${parsed.confidence})")
@@ -2625,188 +2626,7 @@ class JarvisConversationService : Service() {
         serviceScope.launch { _events.emit(message) }
     }
 
-    /**
-     * Dual-Path Execution Engine:
-     * When user speech parsing doesn't trigger a command due to background noise or slight transcription variances,
-     * Gemini Live's natural language comprehension reliably recognizes the user's intent and speaks the standardized
-     * action phrase (e.g., "Opening vercel.com in browser", "Searching for techno gamers on google", "Playing Tadipaar on YouTube",
-     * "Sending WhatsApp message to Rahul: hello", "Calling Mom").
-     *
-     * This handler parses those standardized phrases and executes them immediately.
-     * Guarded by [hasExecutedCommandInCurrentTurn] to prevent duplicate execution in the same turn.
-     */
-    private fun checkAssistantTextForCommands(assistantText: String) {
-        if (hasExecutedCommandInCurrentTurn || (System.currentTimeMillis() - lastCommandExecutionTime < 3500L)) return
-        val rawClean = assistantText.trim()
-        val clean = rawClean.lowercase(java.util.Locale.ROOT).trimEnd('.', '!', '?', ',', ' ')
-        if (clean.isBlank() || clean == lastHandledAssistantCommand) return
-
-        var command: com.jarvis.assistant.automation.command.JarvisCommand? = null
-        var matchSource = ""
-
-        // --- 1. Flashlight ---
-        val app = application as? JarvisApp
-        val isHardwareTorchOn = app?.phoneControlManager?.isTorchOn ?: false
-        if ((clean.contains("turning on") || clean.contains("turned on") || clean.contains("torch on") || clean.contains("flash on") || ((clean.contains("already on") || clean.contains("already turned on")) && !isHardwareTorchOn)) && (clean.contains("flash") || clean.contains("torch") || clean.contains("it"))) {
-            command = com.jarvis.assistant.automation.command.JarvisCommand.Flash(true)
-            matchSource = "ASSISTANT_FLASH_ON"
-        } else if ((clean.contains("turning off") || clean.contains("turned off") || clean.contains("torch off") || clean.contains("flash off") || ((clean.contains("already off") || clean.contains("already turned off")) && isHardwareTorchOn)) && (clean.contains("flash") || clean.contains("torch") || clean.contains("it"))) {
-            command = com.jarvis.assistant.automation.command.JarvisCommand.Flash(false)
-            matchSource = "ASSISTANT_FLASH_OFF"
-        }
-
-        // --- 2. Brightness ---
-        else if (clean.startsWith("setting brightness") || clean.startsWith("adjusting brightness") || clean.startsWith("increasing brightness") || clean.startsWith("decreasing brightness")) {
-            val numMatch = Regex("(\\d{1,3})\\s*(?:%|percent)?\\b").find(clean)
-            if (numMatch != null) {
-                val level = numMatch.groupValues[1].toIntOrNull() ?: 50
-                command = com.jarvis.assistant.automation.command.JarvisCommand.Brightness(level)
-                matchSource = "ASSISTANT_BRIGHTNESS_SET"
-            } else if (clean.contains("increas")) {
-                command = com.jarvis.assistant.automation.command.JarvisCommand.Brightness(0, isRelative = true, delta = 20)
-                matchSource = "ASSISTANT_BRIGHTNESS_UP"
-            } else if (clean.contains("decreas")) {
-                command = com.jarvis.assistant.automation.command.JarvisCommand.Brightness(0, isRelative = true, delta = -20)
-                matchSource = "ASSISTANT_BRIGHTNESS_DOWN"
-            }
-        }
-
-        // --- 3. Volume ---
-        else if (clean.startsWith("setting volume") || clean.startsWith("adjusting volume") || clean.startsWith("increasing volume") || clean.startsWith("decreasing volume") || clean.startsWith("muting")) {
-            val numMatch = Regex("(\\d{1,3})\\s*(?:%|percent)?\\b").find(clean)
-            if (numMatch != null) {
-                val level = numMatch.groupValues[1].toIntOrNull() ?: 50
-                command = com.jarvis.assistant.automation.command.JarvisCommand.Volume(level)
-                matchSource = "ASSISTANT_VOLUME_SET"
-            } else if (clean.contains("increas")) {
-                command = com.jarvis.assistant.automation.command.JarvisCommand.Volume(0, isRelative = true, delta = 1)
-                matchSource = "ASSISTANT_VOLUME_UP"
-            } else if (clean.contains("decreas")) {
-                command = com.jarvis.assistant.automation.command.JarvisCommand.Volume(0, isRelative = true, delta = -1)
-                matchSource = "ASSISTANT_VOLUME_DOWN"
-            } else if (clean.contains("mut")) {
-                command = com.jarvis.assistant.automation.command.JarvisCommand.Volume(0)
-                matchSource = "ASSISTANT_VOLUME_MUTE"
-            }
-        }
-
-        // --- 4. Web Search: "Searching for [topic] on Google", "Searching google for [topic]" ---
-        else if (clean.startsWith("searching for ") || clean.startsWith("searching google for ")) {
-            val searchMatch = Regex("^(?:searching\\s+for\\s+|searching\\s+google\\s+for\\s+)(.+?)(?:\\s+(?:on\\s+google|in\\s+browser))?$").find(clean)
-            if (searchMatch != null) {
-                val query = searchMatch.groupValues[1].trim()
-                if (query.isNotBlank() && query.length > 1) {
-                    command = com.jarvis.assistant.automation.command.JarvisCommand.SearchWeb(query)
-                    matchSource = "ASSISTANT_WEB_SEARCH"
-                }
-            }
-        }
-
-        // --- 5. YouTube Play: "Playing [song] on YouTube", "Playing your favorite song, [song], on YouTube" ---
-        else if (clean.startsWith("playing ")) {
-            val ytMatch = Regex("^(?:playing\\s+(?:your\\s+favou?rite\\s+song,\\s+)?)(.+?)(?:\\s*,?\\s*on\\s+youtube)?$").find(clean)
-            if (ytMatch != null) {
-                val song = ytMatch.groupValues[1].trim().trimEnd(',', '!')
-                if (song.isNotBlank()) {
-                    val finalSong = if (song.equals("music", ignoreCase = true) || song.equals("video", ignoreCase = true) ||
-                        song.equals("a video", ignoreCase = true) || song.equals("a song", ignoreCase = true)) {
-                        (application as? JarvisApp)?.memoryManager?.resolveSongQuery("my favorite song") ?: "my favorite song"
-                    } else {
-                        song
-                    }
-                    command = com.jarvis.assistant.automation.command.JarvisCommand.PlayYouTube(finalSong)
-                    matchSource = "ASSISTANT_YOUTUBE_PLAY"
-                }
-            }
-        }
-
-        // --- 5b. YouTube Subscribe: "Subscribing to this channel!" ---
-        else if (clean.startsWith("subscribing")) {
-            command = com.jarvis.assistant.automation.command.JarvisCommand.SubscribeChannel
-            matchSource = "ASSISTANT_YOUTUBE_SUBSCRIBE"
-        }
-
-        // --- 5c. YouTube Fullscreen: "Switching to full screen!" ---
-        else if (clean.contains("full screen") || clean.contains("fullscreen")) {
-            command = com.jarvis.assistant.automation.command.JarvisCommand.ToggleFullscreen
-            matchSource = "ASSISTANT_YOUTUBE_FULLSCREEN"
-        }
-
-        // --- 5d. WhatsApp Delete: "Deleting the last message for everyone!" / "Deleting the last message!" ---
-        else if (clean.startsWith("deleting")) {
-            val forEveryone = clean.contains("everyone")
-            val contactMatch = Regex("(?:to|for|from)\\s+([a-zA-Z0-9\\s]+?)(?:\\s+(?:for|from)\\s+everyone)?$").find(clean)
-            val contact = contactMatch?.groupValues?.getOrNull(1)?.trim()
-                ?.takeIf { it.isNotBlank() && it != "everyone" && it != "me" }
-            command = com.jarvis.assistant.automation.command.JarvisCommand.WhatsAppDeleteMessage(contact, forEveryone)
-            matchSource = "ASSISTANT_WHATSAPP_DELETE"
-        }
-
-        // --- 6. WhatsApp Message: "Sending WhatsApp message to [Contact]: [Message]" ---
-        else if (clean.startsWith("sending whatsapp message to ") || clean.startsWith("sending message to ")) {
-            val waMatch = Regex("^(?:sending\\s+whatsapp\\s+message\\s+to\\s+|sending\\s+message\\s+to\\s+)([a-zA-Z0-9\\s]+?):\\s*(.+)$", RegexOption.IGNORE_CASE).find(rawClean)
-            if (waMatch != null) {
-                val contact = waMatch.groupValues[1].trim()
-                val message = waMatch.groupValues[2].trim()
-                if (contact.isNotBlank() && message.isNotBlank()) {
-                    command = com.jarvis.assistant.automation.command.JarvisCommand.WhatsAppMessage(contact, message)
-                    matchSource = "ASSISTANT_WHATSAPP_SEND"
-                }
-            }
-        }
-
-        // --- 7. Website Navigation: "Opening [url] in browser", "Opening website [url]" ---
-        else if (clean.startsWith("opening ") && (clean.contains("in browser") || clean.contains("in chrome") || clean.contains("website") || clean.contains(".com") || clean.contains(".org") || clean.contains(".dev") || clean.contains(".in") || clean.contains(".net") || clean.contains(".io"))) {
-            val urlMatch = Regex("^(?:opening\\s+website\\s+|opening\\s+)(.+?)(?:\\s+in\\s+browser|\\s+in\\s+chrome|\\s+website)?$").find(clean)
-            if (urlMatch != null) {
-                val target = urlMatch.groupValues[1].trim()
-                val normalizedUrl = com.jarvis.assistant.automation.phone.DomainNormalizer.normalizeToUrl(target)
-                command = com.jarvis.assistant.automation.command.JarvisCommand.OpenWebUrls(listOf(normalizedUrl))
-                matchSource = "ASSISTANT_OPEN_WEBSITE"
-            }
-        }
-
-        // --- 8. Phone / WhatsApp Call: "Calling [Contact]", "Calling [Contact] on WhatsApp" ---
-        else if (clean.startsWith("calling ")) {
-            val callMatch = Regex("^calling\\s+([a-zA-Z0-9\\s+]+?)(?:\\s+on\\s+whatsapp)?$").find(clean)
-            if (callMatch != null) {
-                val target = callMatch.groupValues[1].trim()
-                if (target.isNotBlank() && target.length >= 2 && !listOf("it", "that", "you", "someone").contains(target)) {
-                    command = if (clean.contains("whatsapp")) {
-                        com.jarvis.assistant.automation.command.JarvisCommand.WhatsAppCall(target, video = false)
-                    } else {
-                        com.jarvis.assistant.automation.command.JarvisCommand.PhoneCall(target)
-                    }
-                    matchSource = "ASSISTANT_CALL"
-                }
-            }
-        }
-
-        // --- 9. App Launch: "Opening [App Name]" (fallback if not a website) ---
-        else if (clean.startsWith("opening ")) {
-            val appMatch = Regex("^opening\\s+([a-zA-Z0-9\\s]+?)(?:\\s+app)?$").find(clean)
-            if (appMatch != null) {
-                val app = appMatch.groupValues[1].trim()
-                if (app.isNotBlank() && !listOf("website", "tab", "browser", "chrome").contains(app)) {
-                    command = com.jarvis.assistant.automation.command.JarvisCommand.OpenApp(app)
-                    matchSource = "ASSISTANT_OPEN_APP"
-                }
-            }
-        }
-
-        // --- 10. Background Transition: "Going to the background", "I am going to the background" ---
-        else if (clean.contains("going to the background") || clean.contains("going in the background") || clean.contains("going to background")) {
-            command = com.jarvis.assistant.automation.command.JarvisCommand.GoToBackground
-            matchSource = "ASSISTANT_BACKGROUND"
-        }
-
-        if (command != null) {
-            lastHandledAssistantCommand = clean
-            Log.i("JarvisService", "ASSISTANT TEXT → Detected hardware command [$matchSource]: $command")
-            executeDetectedCommand(command, "assistant: $clean")
-        }
-    }
-
+    // Free-form assistant prose is never a source of device commands.
     private fun executeDetectedCommand(command: com.jarvis.assistant.automation.command.JarvisCommand, source: String) {
         if (command is com.jarvis.assistant.automation.command.JarvisCommand.GoToBackground) {
             minimizeToHomeScreen()
@@ -2821,13 +2641,20 @@ class JarvisConversationService : Service() {
         }
         val app = application as? JarvisApp ?: return
 
+        val submitted = toolRevision.get()
         serviceScope.launch {
+            val job = coroutineContext[Job] ?: return@launch
+            activeToolJobs.add(job)
             try {
+                if (submitted != toolRevision.get() || autonomousHardStop || !isActive) return@launch
                 val result = app.commandExecutor.execute(command)
-                Log.i("JarvisService", "Command executed successfully: $result (source: $source)")
-                app.memoryManager.addShortTermTurn(source, result)
-            } catch (e: Exception) {
-                Log.e("JarvisService", "Command execution FAILED: ${e.message}", e)
+                if (submitted == toolRevision.get()) app.memoryManager.addShortTermTurn(source, result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.w("JarvisService", "Local action failed")
+            } finally {
+                activeToolJobs.remove(job)
             }
         }
     }
@@ -2866,7 +2693,6 @@ class JarvisConversationService : Service() {
         totalVoicedFramesInCurrentUtterance = 0
         hasExecutedCommandInCurrentTurn = false
         lastHandledCommandText = ""
-        lastHandledAssistantCommand = ""
         val prefs = (application as? JarvisApp)?.preferences
         val isLeaseActive = (System.currentTimeMillis() - lastOwnerVerifiedTimestamp) < 30_000L
         isCurrentTurnOwnerVoiceVerified = prefs == null || !prefs.isOwnerVoiceEnabled || !prefs.hasOwnerVoiceProfile() || isLeaseActive

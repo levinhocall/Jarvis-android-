@@ -70,9 +70,6 @@ class JarvisAccessibilityService : AccessibilityService() {
             instance?.armWhatsAppDelete(forEveryone)
         }
 
-        // Notification credentials must never be collected by Accessibility.
-        fun getRecentOtp(): String? = null
-
         suspend fun captureScreenBitmap(): Bitmap? {
             val s = instance ?: return null
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
@@ -171,26 +168,26 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
 
-    private var isWaitingForWhatsAppSend = false
-    private var pendingWhatsAppMessage: String? = null
+    @Volatile private var isWaitingForWhatsAppSend = false
+    @Volatile private var pendingWhatsAppMessage: String? = null
     private var whatsAppArmTime = 0L
     private var whatsAppSendTaps = 0
 
-    private var isWaitingForWhatsAppCall = false
+    @Volatile private var isWaitingForWhatsAppCall = false
     private var isVideoCall = false
     private var whatsAppCallArmTime = 0L
     private var whatsAppCallTaps = 0
 
-    private var isWaitingForYouTubePlay = false
+    @Volatile private var isWaitingForYouTubePlay = false
     private var youTubeArmTime = 0L
 
-    private var isWaitingForYouTubeSubscribe = false
+    @Volatile private var isWaitingForYouTubeSubscribe = false
     private var youTubeSubscribeArmTime = 0L
 
-    private var isWaitingForYouTubeFullscreen = false
+    @Volatile private var isWaitingForYouTubeFullscreen = false
     private var youTubeFullscreenArmTime = 0L
 
-    private var isWaitingForWhatsAppDelete = false
+    @Volatile private var isWaitingForWhatsAppDelete = false
     private var deleteForEveryone = false
     private var whatsAppDeleteArmTime = 0L
     private var deleteStage = 0
@@ -211,7 +208,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             .apply()
     }
 
-    private fun cancelPendingActions() {
+    internal fun cancelPendingActions() {
         handler.removeCallbacksAndMessages(null)
         isWaitingForWhatsAppSend = false
         pendingWhatsAppMessage = null
@@ -226,6 +223,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         cancelPendingActions()
         if (instance !== this) return
         instance = null
+        com.jarvis.assistant.background.JarvisConversationService.cancelActiveTaskFromOverlay()
         _connected.value = false
         recordBinding(false)
         Log.i(TAG, "Accessibility disconnected")
@@ -1409,7 +1407,8 @@ class JarvisAccessibilityService : AccessibilityService() {
         // Prefer Android's active-window root. If unavailable, only accept a window
         // that Android explicitly marks focused/active; never guess with an arbitrary
         // application window because dialogs, keyboards, and split-screen can reorder it.
-        val active = rootInActiveWindow
+        if (instance !== this) return null
+        val active = runCatching { rootInActiveWindow }.getOrNull()
         if (active != null) return active
 
         // 2. Fallback to focused application window

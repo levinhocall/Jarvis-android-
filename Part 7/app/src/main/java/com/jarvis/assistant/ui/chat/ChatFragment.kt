@@ -4,7 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Toast
+import com.jarvis.assistant.automation.command.LocalRequest
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -20,6 +20,8 @@ import kotlinx.coroutines.launch
 
 class ChatFragment : Fragment() {
 
+    private var local = true
+    private var lastSubmission = -1000L
     private var _binding: FragmentChatBinding? = null
     private val binding get() = _binding!!
     private val viewModel: MainViewModel get() = (requireActivity() as MainActivity).viewModel
@@ -63,6 +65,10 @@ class ChatFragment : Fragment() {
                 .setMessage("Start a new conversation and clear current history?")
                 .setPositiveButton("New Chat") { _, _ ->
                     JarvisApp.instance.chatRepository.clearHistory()
+                    _binding?.let { b ->
+                        b.etMessageInput.text?.clear()
+                        b.localReceipt.visibility = View.GONE
+                    }
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -73,41 +79,90 @@ class ChatFragment : Fragment() {
             (activity as? MainActivity)?.selectTab(MainActivity.TAB_HOME)
         }
 
-        // Mode Chips
         binding.chipPersona.setOnClickListener {
-            Toast.makeText(requireContext(), "Persona: Jarvis Active", Toast.LENGTH_SHORT).show()
+            AlertDialog.Builder(requireContext()).setTitle("Local commands")
+                .setMessage(LocalActions.HELP + "\n\nUse “YouTube pe Ghost Builds search karo” for results. Live sends text to the active Gemini session.")
+                .setPositiveButton("OK", null).show()
         }
-
         binding.chipMode.setOnClickListener {
-            Toast.makeText(requireContext(), "Mode: Code & Assistant", Toast.LENGTH_SHORT).show()
+            local = !local
+            binding.localReceipt.visibility = View.GONE
+            renderMode()
         }
-
-        binding.btnAttach.setOnClickListener {
-            Toast.makeText(requireContext(), "Attachment options", Toast.LENGTH_SHORT).show()
+        binding.btnStopTask.setOnClickListener { showLocal(LocalRequest.Stop) }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                JarvisConversationService.connectionStatus.collect { renderMode() }
+            }
         }
-
+        renderMode()
         observeChatTurns()
     }
 
-    private fun sendMessage() {
-        val text = binding.etMessageInput.text?.toString()?.trim() ?: ""
-        if (text.isBlank()) return
-
-        if (!JarvisConversationService.isServiceRunning()) {
-            (activity as? MainActivity)?.handleMicOrOrbClick()
+    private fun renderMode() {
+        val b = _binding ?: return
+        b.modeLabel.text = if (local) "Local" else "Live"
+        b.tvChatSubtitle.text = when {
+            local -> "On device"
+            JarvisConversationService.connectionStatus.value == "LIVE" -> "Gemini Live"
+            else -> "Live disconnected"
         }
+        b.etMessageInput.hint = if (local) "Try status, time or help" else "Message Gemini Live"
+        b.btnSendMessage.contentDescription = if (local) "Run local command" else "Send to Gemini Live"
+    }
 
-        JarvisConversationService.sendTextMessage(text)
-        binding.etMessageInput.text?.clear()
+    private fun showLocal(request: LocalRequest) {
+        val b = _binding ?: return
+        b.localReceipt.text = LocalActions.run(requireActivity(), request)
+        b.localReceipt.visibility = View.VISIBLE
+    }
+
+    private fun sendMessage() {
+        val b = _binding ?: return
+        val draft = b.etMessageInput.text?.toString().orEmpty()
+        val text = draft.trim()
+        if (text.isBlank()) return
+        val request = LocalRequest.parse(text)
+        if (request == LocalRequest.Stop) {
+            showLocal(request)
+            b.etMessageInput.text?.clear()
+            return
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastSubmission < 600L) return
+        lastSubmission = now
+        if (local) {
+            if (request is LocalRequest.Search) {
+                AlertDialog.Builder(requireContext()).setTitle("Search YouTube?")
+                    .setMessage("Share this query with YouTube or your browser?\n\n" + request.topic)
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Search") { _, _ ->
+                        if (_binding === b && local && b.etMessageInput.text?.toString() == draft) {
+                            showLocal(request)
+                        }
+                    }.show()
+            } else {
+                showLocal(request)
+            }
+            return
+        }
+        if (JarvisConversationService.sendTextMessage(text)) {
+            b.etMessageInput.text?.clear()
+            b.localReceipt.visibility = View.GONE
+        } else {
+            b.localReceipt.text = "Draft kept. Start a Live session or switch to Local."
+            b.localReceipt.visibility = View.VISIBLE
+        }
     }
 
     private fun observeChatTurns() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.chatTurns.collect { turns ->
+                    val target = _binding ?: return@collect
                     chatAdapter.submitList(turns) {
-                        if (turns.isNotEmpty()) {
-                            binding.rvChatMessages.smoothScrollToPosition(turns.size - 1)
+                        if (_binding === target && turns.isNotEmpty()) {
+                            target.rvChatMessages.smoothScrollToPosition(turns.size - 1)
                         }
                     }
                 }
@@ -133,7 +188,8 @@ class ChatFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        super.onDestroyView()
+        _binding?.rvChatMessages?.adapter = null
         _binding = null
+        super.onDestroyView()
     }
 }

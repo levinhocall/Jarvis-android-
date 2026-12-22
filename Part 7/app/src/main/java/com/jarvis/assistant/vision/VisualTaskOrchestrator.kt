@@ -995,8 +995,6 @@ class VisualTaskOrchestrator(
             lastUnverifiedClickScreen = null
         }
 
-        val recentOtp = JarvisAccessibilityService.getRecentOtp()
-        val otpNotice = if (recentOtp != null) "\n[SYSTEM NOTICE: Detected incoming SMS/Notification OTP: '$recentOtp' (available for auto-entry)]" else ""
         val clickedLabelLower = target.primaryLabel.lowercase(Locale.ROOT)
         val isInstallOrDownload = clickedLabelLower == "install" || clickedLabelLower.contains("install") || clickedLabelLower == "download" || clickedLabelLower.contains("download")
         val isPlayStore = rootPkg.contains("vending", ignoreCase = true)
@@ -1026,7 +1024,7 @@ class VisualTaskOrchestrator(
             "Tapped '${target.primaryLabel}' once, but no screen change appeared after ${watchedMs / 1000.0}s. Do NOT tap it again blindly (it may be a toggle that already worked): call inspect_screen and look at the screen first."
         }
 
-        val summary = groundingEngine.formatElementsSummary(elementsAfter, rootAfter) + otpNotice
+        val summary = groundingEngine.formatElementsSummary(elementsAfter, rootAfter)
         recordObservation(service, summary)
         AgentTaskEngine.recordAction("click:${target.primaryLabel}", returnMessage, intendedResultVerified)
         AgentTaskEngine.setState(if (intendedResultVerified) AgentTaskEngine.State.CONTINUING else AgentTaskEngine.State.RECOVERING)
@@ -1433,48 +1431,36 @@ class VisualTaskOrchestrator(
      */
     suspend fun inspectScreen(waitForContent: Boolean = false): String = withContext(Dispatchers.IO) {
         val service = JarvisAccessibilityService.instance
-            ?: return@withContext "Screen context unavailable: Accessibility Service is not active."
-        var root = service.getActiveRootNode()
-        var elements = if (root != null) groundingEngine.scanScreen(root) else emptyList()
-
-        if (waitForContent) {
-            var attempts = 0
-            while (attempts < 4 && elements.none { it.text.isNotBlank() || it.contentDescription.isNotBlank() }) {
-                delay(250)
-                root = service.getActiveRootNode()
-                elements = if (root != null) groundingEngine.scanScreen(root) else emptyList()
-                attempts++
-            }
+            ?: return@withContext "Screen context unavailable: Accessibility disconnected."
+        val attempts = if (waitForContent) 5 else 1
+        repeat(attempts) { index ->
+            if (index > 0) delay(250)
+            val summary = readCurrentLabels(service)
+            if (summary != null) return@withContext summary
         }
-
-        if (root == null && elements.isEmpty()) {
-            return@withContext "Screen context unavailable: Screen is blank or inaccessible."
-        }
-
-        dispatchImmediateScreenFrame()
-        val recentOtp = JarvisAccessibilityService.getRecentOtp()
-        val otpNotice = if (recentOtp != null) "\n[SYSTEM NOTICE: Detected incoming SMS/Notification OTP: '$recentOtp' (available for auto-entry)]" else ""
-        val screenSource = if (screenCaptureManager.hasRecentFrame()) {
-            "[Screen share active: a recent visual frame is being streamed.]\n"
-        } else {
-            val flowDetected = groundingEngine.isGoogleFlowSurface(elements)
-            if (flowDetected) {
-                "[Google Flow detected. Current labeled controls can be used from accessibility. Screen coordinates require a fresh Screen Share frame; if the requested control has no accessible label, explain that limitation once.]\n"
-            } else {
-                "[Current accessibility labels are available. Use a unique labeled target for actions; image-only and unlabeled controls are unavailable.]\n"
-            }
-        }
-        val summary = screenSource + groundingEngine.formatElementsSummary(elements, root) + otpNotice
-        Log.i(TAG, "Screen inspection generated:\n$summary")
-        return@withContext summary
+        "Screen unavailable, protected or changing. Ask the user to check it."
     }
 
-    private fun captureCurrentStateSummary(service: JarvisAccessibilityService): String {
-        val root = service.getActiveRootNode() ?: return "Screen empty or not accessible."
+    private fun captureCurrentStateSummary(service: JarvisAccessibilityService): String =
+        readCurrentLabels(service) ?: "No current labels available."
+
+    // Never request a screenshot just to answer a label inspection.
+    private fun readCurrentLabels(service: JarvisAccessibilityService): String? {
+        if (service !== JarvisAccessibilityService.instance) return null
+        val lock = service.getSystemService(android.app.KeyguardManager::class.java) ?: return null
+        if (lock.isDeviceLocked || lock.isKeyguardLocked) return null
+        val revision = JarvisAccessibilityService.uiChanges.value.revision
+        val root = service.getActiveRootNode() ?: return null
+        val pkg = root.packageName?.toString() ?: return null
+        if (!ScreenPolicy.mayInspect(pkg, service.packageName)) return null
         val elements = groundingEngine.scanScreen(root)
-        val recentOtp = JarvisAccessibilityService.getRecentOtp()
-        val otpNotice = if (recentOtp != null) "\n[SYSTEM NOTICE: Detected incoming SMS/Notification OTP: '$recentOtp' (available for auto-entry)]" else ""
-        return groundingEngine.formatElementsSummary(elements, root) + otpNotice
+        if (elements.isEmpty()) return null
+        val summary = groundingEngine.formatElementsSummary(elements, root)
+        val current = service.getActiveRootNode() ?: return null
+        if (service !== JarvisAccessibilityService.instance || lock.isDeviceLocked || lock.isKeyguardLocked ||
+            current.windowId != root.windowId || current.packageName?.toString() != pkg ||
+            JarvisAccessibilityService.uiChanges.value.revision != revision) return null
+        return summary
     }
 
     private fun isTogglePhrase(phrase: String): Boolean {
