@@ -6,70 +6,58 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Ensures strict sequential execution of all UI mutation actions.
- * Guarantees that clicks, text inputs, scrolls, and key presses NEVER run concurrently,
- * preventing race conditions, overlapping gestures, and corrupted UI states.
- */
+/** Serialize UI actions and invalidate old callers atomically across Stop and replacement. */
 object SerializedActionExecutor {
     private val mutex = Mutex()
-    private val isCancelled = AtomicBoolean(false)
-    private val taskGeneration = AtomicLong(0L)
+    private data class Epoch(val generation: Long, val cancelled: Boolean)
+    @Volatile private var current = Epoch(0, false)
 
-    fun generation(): Long = taskGeneration.get()
+    fun generation(): Long = current.generation
 
-    fun accepts(generation: Long): Boolean =
-        generation == taskGeneration.get() && !isCancelled.get()
+    fun accepts(generation: Long): Boolean {
+        val snapshot = current
+        return !snapshot.cancelled && snapshot.generation == generation
+    }
 
-    val isBusy: Boolean
-        get() = mutex.isLocked
+    val isBusy: Boolean get() = mutex.isLocked
 
+    @Synchronized
     fun cancelAllPendingActions() {
-
-        isCancelled.set(true)
-        taskGeneration.incrementAndGet()
+        current = Epoch(current.generation + 1, true)
     }
 
-    fun resetCancellation() {
-        taskGeneration.incrementAndGet()
-        isCancelled.set(false)
-    }
+    fun resetCancellation() { startNewTask() }
 
-    /** Starts a fresh task epoch; actions queued by an older task remain invalid. */
+    @Synchronized
     fun startNewTask(): Long {
-        isCancelled.set(false)
-        return taskGeneration.incrementAndGet()
+        current = Epoch(current.generation + 1, false)
+        return current.generation
     }
 
-    /**
-     * Executes the given UI mutation block exclusively under a Mutex.
-     * Only one block can execute at a time across the entire application.
-     */
+    /** The timeout includes queue time. A timed-out mutation may have dispatched already. */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun <T> execute(
         actionName: String,
         timeoutMs: Long = 15_000L,
         expectedGeneration: Long? = null,
         block: suspend () -> T
     ): T? {
-        // Capture before waiting for the mutex so cancellation followed by a new task
-        // cannot accidentally revive an older queued mutation.
-        val submittedGeneration = expectedGeneration ?: taskGeneration.get()
-        return withContext(Dispatchers.IO) {
-            if (isCancelled.get() || submittedGeneration != taskGeneration.get()) return@withContext null
-            mutex.withLock {
-                if (isCancelled.get() || submittedGeneration != taskGeneration.get()) return@withLock null
-                try {
-                    val result = withTimeoutOrNull(timeoutMs) { block() }
-                    result?.takeIf { !isCancelled.get() && submittedGeneration == taskGeneration.get() }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
+        val submitted = expectedGeneration ?: generation()
+        if (!accepts(submitted) || timeoutMs <= 0) return null
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                withContext(Dispatchers.IO) {
+                    mutex.withLock {
+                        if (!accepts(submitted)) return@withLock null
+                        block()?.takeIf { accepts(submitted) }
+                    }
                 }
-            }
+            }?.takeIf { accepts(submitted) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
 }

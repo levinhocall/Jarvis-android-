@@ -69,6 +69,28 @@ object AgentTaskEngine {
     private val _controlRevision = MutableStateFlow(0L)
     @Volatile private var resumeObservationRequired = false
     private val executionLoopMutex = Mutex()
+    private var checkpoint: ((Boolean) -> Unit)? = null
+    private var recordedActive = false
+
+    /** Observe only whether work is unfinished. No commands or targets are persisted. */
+    @Synchronized
+    internal fun attachCheckpoint(writer: ((Boolean) -> Unit)?) {
+        checkpoint = writer
+        recordedActive = false
+        updateCheckpoint(active)
+    }
+
+    private fun updateCheckpoint(owner: Context?) {
+        val writer = checkpoint ?: return
+        val running = owner != null && owner.status !in terminal && !owner.cancellationRequested
+        if (running == recordedActive) return
+        try {
+            writer(running)
+            recordedActive = running
+        } catch (_: RuntimeException) {
+            // Local diagnostic storage must never prevent cancellation.
+        }
+    }
 
     @Synchronized
     fun begin(goal: String, scope: String = "accessibility") : Context {
@@ -119,6 +141,7 @@ object AgentTaskEngine {
         active?.let { it.cancellationRequested = true }
         SerializedActionExecutor.cancelAllPendingActions()
         active = null
+        updateCheckpoint(null)
         _taskState.value = null
         _isPaused.value = false
         resumeObservationRequired = false
@@ -182,8 +205,11 @@ object AgentTaskEngine {
 
     @Synchronized
     fun setState(state: State) {
+        if (state in terminal) { finish(state); return }
+        if (state == State.PAUSED) { pauseTask(); return }
+        if (state == State.BLOCKED) { finish(state); return }
         active?.let {
-            if (!it.cancellationRequested && it.status !in terminal) {
+            if (!it.cancellationRequested && it.status !in terminal && !_isPaused.value && it.status != State.BLOCKED) {
                 it.status = state
                 val step = it.steps.firstOrNull { step -> step.stepId == it.currentStepId }
                 val stepStatus = when (state) {
@@ -330,6 +356,7 @@ object AgentTaskEngine {
         }
         context.failureReason = null
         context.status = State.OBSERVING
+        _controlRevision.value += 1
         context.lastObservation = "User input received; fresh screen observation required before resuming"
         resumeObservationRequired = true
         publish(context)
@@ -444,7 +471,11 @@ object AgentTaskEngine {
     @Synchronized
     fun updateActivity(activity: String, state: State = State.OBSERVING) {
         val context = active ?: return
-        if (context.cancellationRequested || context.status in terminal) return
+        if (context.cancellationRequested || context.status in terminal || context.status == State.BLOCKED || _isPaused.value) return
+        if (state in terminal || state == State.BLOCKED || state == State.PAUSED) {
+            setState(state)
+            return
+        }
         context.currentStep = activity
         context.lastObservation = activity
         context.status = state
@@ -595,6 +626,8 @@ object AgentTaskEngine {
     }
 
     private fun publish(context: Context) {
+        if (context !== active) return
+        updateCheckpoint(context)
         val completed = context.steps.count { it.status == TaskStepStatus.COMPLETED }
         val progress = if (context.steps.isEmpty()) 0 else (completed * 100 / context.steps.size)
         _taskState.value = AgentTaskSnapshot(

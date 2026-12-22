@@ -84,3 +84,37 @@ PY
   fi
   echo "Cycle $cycle: binding stable without automatic microphone startup and disconnect observed"
 done
+
+# The emulator must retain its own selection across a real reboot, with no
+# additional settings writes between shutdown and the reconnection assertion.
+[[ "$ANDROID_SERIAL" = emulator-5560 && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 ]]
+adb logcat -c
+adb shell settings put secure enabled_accessibility_services "$service"
+expect_log 'JarvisAccessibilityService connected and active'
+old_boot="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
+test -n "$old_boot"
+adb shell sync
+adb -s emulator-5560 reboot
+ready=false
+for _ in {1..120}; do
+  sleep 2
+  boot="$(timeout 5 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r' || true)"
+  [[ -n "$boot" && "$boot" != "$old_boot" ]] || continue
+  if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then
+    ready=true
+    break
+  fi
+done
+[[ "$ready" = true ]]
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+adb shell settings get secure enabled_accessibility_services | grep -F "$pkg"
+expect_log 'JarvisAccessibilityService connected and active'
+adb shell am start -W -n "$pkg/.ui.home.MainActivity"
+python3 ci/check-local-chat.py --after-reboot
+adb shell dumpsys activity services "$pkg" > "$RUNNER_TEMP/after-reboot"
+grep 'ServiceRecord.*JarvisAccessibilityService' "$RUNNER_TEMP/after-reboot"
+if grep 'ServiceRecord.*JarvisConversationService' "$RUNNER_TEMP/after-reboot"; then exit 1; fi
+adb shell settings delete secure enabled_accessibility_services
+expect_log 'Accessibility disconnected'
+echo "PASS Android 16 reboot, automatic system rebind and no voice service"

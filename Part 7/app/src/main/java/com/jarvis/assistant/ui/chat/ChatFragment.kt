@@ -1,6 +1,7 @@
 package com.jarvis.assistant.ui.chat
 
 import android.os.Bundle
+import com.jarvis.assistant.automation.agent.SerializedActionExecutor
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +20,16 @@ import com.jarvis.assistant.ui.home.MainViewModel
 import kotlinx.coroutines.launch
 
 class ChatFragment : Fragment() {
+
+    private var approvalDialog: AlertDialog? = null
+    private var approval: SearchApproval? = null
+
+    private fun cancelApproval() {
+        approval?.invalidate()
+        approval = null
+        approvalDialog?.dismiss()
+        approvalDialog = null
+    }
 
     private var local = true
     private var lastSubmission = -1000L
@@ -89,7 +100,7 @@ class ChatFragment : Fragment() {
             binding.localReceipt.visibility = View.GONE
             renderMode()
         }
-        binding.btnStopTask.setOnClickListener { showLocal(LocalRequest.Stop) }
+        binding.btnStopTask.setOnClickListener { cancelApproval(); showLocal(LocalRequest.Stop) }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 JarvisConversationService.connectionStatus.collect { renderMode() }
@@ -133,14 +144,32 @@ class ChatFragment : Fragment() {
         lastSubmission = now
         if (local) {
             if (request is LocalRequest.Search) {
-                AlertDialog.Builder(requireContext()).setTitle("Search YouTube?")
-                    .setMessage("Share this query with YouTube or your browser?\n\n" + request.topic)
+                cancelApproval()
+                val ticket = SearchApproval(draft, SerializedActionExecutor.generation(), now)
+                approval = ticket
+                val dialog = AlertDialog.Builder(requireContext()).setTitle("Search YouTube?")
+                    .setMessage("Share this query with YouTube or your browser? Confirm within 30 seconds.\n\n" + request.topic)
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Search") { _, _ ->
-                        if (_binding === b && local && b.etMessageInput.text?.toString() == draft) {
+                        if (_binding !== b || approval !== ticket) return@setPositiveButton
+                        val visible = local && isResumed && !isHidden && b.root.isShown
+                        if (ticket.consume(b.etMessageInput.text?.toString().orEmpty(),
+                                SerializedActionExecutor.generation(), android.os.SystemClock.elapsedRealtime(), visible)) {
                             showLocal(request)
+                        } else {
+                            b.localReceipt.text = "Search expired. Review your draft and try again."
+                            b.localReceipt.visibility = View.VISIBLE
                         }
-                    }.show()
+                    }.create()
+                dialog.setOnDismissListener {
+                    ticket.invalidate()
+                    if (approval === ticket) {
+                        approvalDialog = null
+                        approval = null
+                    }
+                }
+                approvalDialog = dialog
+                dialog.show()
             } else {
                 showLocal(request)
             }
@@ -177,7 +206,13 @@ class ChatFragment : Fragment() {
         }
     }
 
+    override fun onPause() {
+        cancelApproval()
+        super.onPause()
+    }
+
     override fun onHiddenChanged(hidden: Boolean) {
+        if (hidden) cancelApproval()
         super.onHiddenChanged(hidden)
         if (!hidden && _binding != null) {
             binding.root.visibility = View.VISIBLE
@@ -188,6 +223,7 @@ class ChatFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        cancelApproval()
         _binding?.rvChatMessages?.adapter = null
         _binding = null
         super.onDestroyView()

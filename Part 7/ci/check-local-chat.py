@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import time
+import sys
 from xml.etree import ElementTree
 
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("ANDROID_SERIAL") != "emulator-5560":
@@ -43,6 +44,11 @@ def tap(name):
 
 tap("tabChat")
 find("modeLabel", "Local")
+if "--after-reboot" in sys.argv:
+    if find("etMessageInput").get("text", "") not in ("", "Try status, time or help"):
+        raise AssertionError("A prior command appeared in the new process")
+    print("PASS clean local chat on reboot")
+    raise SystemExit(0)
 tap("etMessageInput")
 shell("input", "text", "status")
 if "mInputShown=true" in shell("dumpsys", "input_method"):
@@ -57,3 +63,29 @@ tap("btnSendMessage")
 find("localReceipt", "Draft kept")
 find("etMessageInput", "status")
 print("PASS local status, Stop control and offline Live draft retention")
+
+# Never confirm the synthetic search. Backgrounding must dismiss the review prompt.
+tap("chipMode")
+find("modeLabel", "Local")
+tap("etMessageInput")
+shell("input", "keyevent", "KEYCODE_MOVE_END")
+for _ in range(len("status")):
+    shell("input", "keyevent", "KEYCODE_DEL")
+shell("input", "text", "search%syoutube%sfor%sfixture")
+if "mInputShown=true" in shell("dumpsys", "input_method"):
+    shell("input", "keyevent", "KEYCODE_BACK")
+find("etMessageInput", "search youtube for fixture")
+tap("btnSendMessage")
+for attempt in range(4):
+    time.sleep(0.5)
+    shell("uiautomator", "dump", "/data/local/tmp/jarvis-approval.xml")
+    tree = ElementTree.fromstring(shell("cat", "/data/local/tmp/jarvis-approval.xml"))
+    if any(n.get("text") == "Search YouTube?" for n in tree.iter("node")):
+        print("PASS synthetic search paused for user review")
+        break
+else:
+    raise AssertionError("Missing confirmation prompt")
+shell("input", "keyevent", "KEYCODE_HOME")
+shell("am", "start", "-W", "-n", "com.jarvis.assistant/.ui.home.MainActivity")
+find("etMessageInput", "search youtube for fixture")
+print("PASS background cancelled confirmation and retained draft")

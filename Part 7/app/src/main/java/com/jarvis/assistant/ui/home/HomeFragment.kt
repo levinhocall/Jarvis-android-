@@ -72,6 +72,7 @@ class HomeFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         com.jarvis.assistant.util.ThemeManager.applyDynamicBackground(binding.root)
         createTaskFallbackPanel()
+        showRecoveryNotice()
 
         // Top Navigation
         binding.btnTopChat.setOnClickListener {
@@ -536,6 +537,34 @@ class HomeFragment : Fragment() {
             .start()
     }
 
+    private fun showRecoveryNotice() {
+        val notice = com.jarvis.assistant.automation.agent.RecoveryNotice
+        val context = requireContext()
+        if (!runCatching { notice.attach(context) }.getOrDefault(false)) return
+        val root = binding.root as? android.view.ViewGroup ?: return
+        val noticeView = android.widget.Button(context).apply {
+            isAllCaps = false
+            text = "Previous task interrupted. Check its result before retrying. Tap to dismiss."
+            setTextColor(android.graphics.Color.WHITE)
+            setBackgroundColor(android.graphics.Color.rgb(18, 63, 82))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            elevation = dp(14).toFloat()
+            setOnClickListener {
+                notice.dismiss(context)
+                root.removeView(this)
+            }
+        }
+        val params = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(0, -2).apply {
+            startToStart = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            endToEnd = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            topMargin = dp(72)
+            marginStart = dp(16)
+            marginEnd = dp(16)
+        }
+        root.addView(noticeView, params)
+    }
+
     private fun createTaskFallbackPanel() {
         val root = binding.root as? androidx.constraintlayout.widget.ConstraintLayout ?: return
         val panel = android.widget.LinearLayout(requireContext()).apply {
@@ -605,6 +634,8 @@ class HomeFragment : Fragment() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroyView() {
+        taskFallbackPanel = null
+        taskFallbackText = null
         super.onDestroyView()
         _binding = null
     }
