@@ -179,50 +179,20 @@ class UiGroundingEngine {
         return elements
     }
 
-    /**
-     * Resolves the target element with 100% precision:
-     * 1. If explicit element ID is supplied, finds that element.
-     * 2. If target is a toggle/switch for a specific setting (e.g. "Wireless Debugging"),
-     *    locates the label first and snaps to the adjacent switch on the same row.
-     * 3. Performs fuzzy semantic match across text, content description, and view IDs.
-     */
-    /**
-     * True when the element's visible label plausibly matches what the model asked for.
-     * A blank label (icon-only button) cannot be disproven, so it is accepted.
-     */
-    private fun labelMatchesName(el: UiElementInfo, queryLower: String): Boolean {
-        val labels = listOf(el.text, el.contentDescription, el.viewId.substringAfterLast("/"))
-            .map { it.lowercase(Locale.ROOT).trim() }
-            .filter { it.isNotBlank() }
-        if (labels.isEmpty()) return true
-        val qTokens = queryLower.split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }
-        return labels.any { label ->
-            label.contains(queryLower) ||
-                (label.length >= 3 && queryLower.contains(label)) ||
-                qTokens.any { t -> label.contains(t) }
-        }
-    }
-
+    /** Numeric labels are temporary positions. Confirm their current visible label before use. */
     fun findTargetElement(
         elements: List<UiElementInfo>,
         targetName: String,
         isToggleIntent: Boolean = false,
         elementId: Int? = null
     ): UiElementInfo? {
-        if (elementId != null && elementId > 0) {
-            val byId = elements.firstOrNull { it.id == elementId }
-            if (byId != null) {
-                val q = targetName.trim().lowercase(Locale.ROOT)
-                if (q.isBlank() || labelMatchesName(byId, q)) return byId
-                // The number now points at something else: the screen changed since inspect_screen.
-                // Do NOT blindly tap it. Fall through to a match by label instead.
-                Log.w(TAG, "element_id=$elementId now points to '${byId.primaryLabel}' but target_name='$targetName'. " +
-                    "Screen changed since inspect_screen; matching by label instead of tapping the id.")
-            }
-        }
-
         val query = targetName.trim().lowercase(Locale.ROOT)
-        if (query.isBlank()) return null
+        if (query.isBlank() || ScreenPolicy.label(query) == "[hidden]") return null
+        val labels = elements.map { LabelGuard.Candidate(it.id, it.text, it.contentDescription) }
+        if (!LabelGuard.permits(labels, query, elementId)) return null
+        if (elementId != null && elementId > 0) {
+            return elements.singleOrNull { it.id == elementId }
+        }
 
         // On Flow itself, brand text is page copy, not a navigation result. Never route
         // a request for Google Flow to the page's own banner/help text.
@@ -231,11 +201,11 @@ class UiGroundingEngine {
             return null
         }
 
-        val cleanQuery = query.replace("[^a-zA-Z0-9]".toRegex(), "")
+        val cleanQuery = query.replace(LabelGuard.punctuation, "")
         val strippedQuery = query
             .replace("\\b(channel|group|folder|chat|app|page|tab|telegram|whatsapp|file)\\b".toRegex(RegexOption.IGNORE_CASE), "")
             .trim()
-        val cleanStrippedQuery = strippedQuery.replace("[^a-zA-Z0-9]".toRegex(), "")
+        val cleanStrippedQuery = strippedQuery.replace(LabelGuard.punctuation, "")
 
         // Explicit button clicks (send/generate/submit/enter) — NEVER route to input fields
         val isExplicitButtonQuery = query.contains("send button") || query.contains("generate button") ||
@@ -269,7 +239,7 @@ class UiGroundingEngine {
                 !it.viewId.contains("omnibox", ignoreCase = true)
             }
             if (webPromptPlaceholder != null) {
-                Log.i(TAG, "Grounded web prompt placeholder input: '${webPromptPlaceholder.primaryLabel}' (id=${webPromptPlaceholder.id})")
+
                 return webPromptPlaceholder
             }
 
@@ -298,7 +268,7 @@ class UiGroundingEngine {
             val labelElement = elements.filter {
                 val text = it.text.lowercase(Locale.ROOT)
                 val desc = it.contentDescription.lowercase(Locale.ROOT)
-                val cleanText = text.replace("[^a-zA-Z0-9]".toRegex(), "")
+                val cleanText = text.replace(LabelGuard.punctuation, "")
                 text.contains(query) || desc.contains(query) || 
                 (cleanQuery.isNotEmpty() && cleanText.contains(cleanQuery)) ||
                 query.contains(text.takeIf { t -> t.length > 3 } ?: "____")
@@ -316,7 +286,7 @@ class UiGroundingEngine {
                 }
 
                 if (adjacentSwitch != null) {
-                    Log.i(TAG, "Grounded toggle intent: matched adjacent switch ${adjacentSwitch.id} for label '${labelElement.text}'")
+
                     return adjacentSwitch
                 }
 
@@ -338,14 +308,14 @@ class UiGroundingEngine {
             resultLinks.firstOrNull {
                 val text = it.text.lowercase(Locale.ROOT)
                 val desc = it.contentDescription.lowercase(Locale.ROOT)
-                val cleanText = text.replace("[^a-zA-Z0-9]".toRegex(), "")
-                val cleanDesc = desc.replace("[^a-zA-Z0-9]".toRegex(), "")
+                val cleanText = text.replace(LabelGuard.punctuation, "")
+                val cleanDesc = desc.replace(LabelGuard.punctuation, "")
 
                 text == query || desc == query ||
                 (cleanQuery.isNotEmpty() && (cleanText == cleanQuery || cleanDesc == cleanQuery)) ||
                 (cleanStrippedQuery.isNotEmpty() && (cleanText == cleanStrippedQuery || cleanDesc == cleanStrippedQuery))
             }?.let {
-                Log.i(TAG, "Grounded search result link exact match: '${it.primaryLabel}' (id=${it.id})")
+
                 return it
             }
 
@@ -353,13 +323,13 @@ class UiGroundingEngine {
             resultLinks.filter {
                 val text = it.text.lowercase(Locale.ROOT)
                 val desc = it.contentDescription.lowercase(Locale.ROOT)
-                val cleanText = text.replace("[^a-zA-Z0-9]".toRegex(), "")
-                val cleanDesc = desc.replace("[^a-zA-Z0-9]".toRegex(), "")
+                val cleanText = text.replace(LabelGuard.punctuation, "")
+                val cleanDesc = desc.replace(LabelGuard.punctuation, "")
 
                 (cleanQuery.length >= 3 && (cleanText.contains(cleanQuery) || cleanQuery.contains(cleanText.takeIf { t -> t.length >= 3 } ?: "____"))) ||
                 (cleanStrippedQuery.length >= 3 && (cleanText.contains(cleanStrippedQuery) || cleanStrippedQuery.contains(cleanText.takeIf { t -> t.length >= 3 } ?: "____")))
             }.minByOrNull { it.primaryLabel.length }?.let {
-                Log.i(TAG, "Grounded search result link substring match: '${it.primaryLabel}' (id=${it.id})")
+
                 return it
             }
 
@@ -374,7 +344,7 @@ class UiGroundingEngine {
                     queryTokens.count { token -> elText.contains(token) }
                 }
                 if (bestResultLink != null) {
-                    Log.i(TAG, "Grounded search result link token overlap: '${bestResultLink.primaryLabel}' (id=${bestResultLink.id})")
+
                     return bestResultLink
                 }
             }
@@ -390,54 +360,25 @@ class UiGroundingEngine {
             elements.filter { it.isEditable }
         )
 
-        // Case 2: Exact text or Normalized match with non-editable priority
+        // Refuse ambiguous rows, including repeated view labels in a changing list.
         for (tier in tiers) {
-            tier.firstOrNull {
-                val text = it.text.lowercase(Locale.ROOT)
-                val desc = it.contentDescription.lowercase(Locale.ROOT)
-                val cleanText = text.replace("[^a-zA-Z0-9]".toRegex(), "")
-                val cleanDesc = desc.replace("[^a-zA-Z0-9]".toRegex(), "")
-
-                text == query || desc == query ||
-                (cleanQuery.isNotEmpty() && (cleanText == cleanQuery || cleanDesc == cleanQuery)) ||
-                (cleanStrippedQuery.isNotEmpty() && (cleanText == cleanStrippedQuery || cleanDesc == cleanStrippedQuery))
-            }?.let { return it }
-        }
-
-        // Case 3: Normalized Substring Containment with non-editable priority
-        for (tier in tiers) {
-            tier.filter {
-                val text = it.text.lowercase(Locale.ROOT)
-                val desc = it.contentDescription.lowercase(Locale.ROOT)
-                val cleanText = text.replace("[^a-zA-Z0-9]".toRegex(), "")
-                val cleanDesc = desc.replace("[^a-zA-Z0-9]".toRegex(), "")
-
-                (cleanQuery.length >= 3 && (cleanText.contains(cleanQuery) || cleanQuery.contains(cleanText.takeIf { t -> t.length >= 3 } ?: "____"))) ||
-                (cleanStrippedQuery.length >= 3 && (cleanText.contains(cleanStrippedQuery) || cleanStrippedQuery.contains(cleanText.takeIf { t -> t.length >= 3 } ?: "____")))
-            }.minWithOrNull(
-                compareBy<UiElementInfo> { element ->
-                    val text = element.text.lowercase(Locale.ROOT).replace("[^a-zA-Z0-9]".toRegex(), "")
-                    val desc = element.contentDescription.lowercase(Locale.ROOT).replace("[^a-zA-Z0-9]".toRegex(), "")
-                    if (text == cleanQuery || desc == cleanQuery) 0 else element.primaryLabel.length
-                }.thenBy { it.bounds.width().toLong() * it.bounds.height().toLong() }
-            )?.let { return it }
-        }
-
-        // Case 4: Token/Word Overlap with non-editable priority
-        val queryTokens = query.split("\\s+".toRegex()).filter { it.length > 2 }
-        if (queryTokens.isNotEmpty()) {
-            for (tier in tiers) {
-                val bestTokenMatch = tier.filter { el ->
-                    val elText = el.primaryLabel.lowercase(Locale.ROOT)
-                    queryTokens.any { token -> elText.contains(token) }
-                }.maxByOrNull { el ->
-                    val elText = el.primaryLabel.lowercase(Locale.ROOT)
-                    queryTokens.count { token -> elText.contains(token) }
-                }
-                if (bestTokenMatch != null) {
-                    return bestTokenMatch
+            val matches = tier.filter { element ->
+                listOf(element.text, element.contentDescription).any { label ->
+                    val value = LabelGuard.canonical(label)
+                    value.isNotBlank() && (value == cleanQuery || value == cleanStrippedQuery)
                 }
             }
+            if (matches.isNotEmpty()) return matches.singleOrNull()
+        }
+
+        for (tier in tiers) {
+            val matches = tier.filter { element ->
+                val value = LabelGuard.canonical(element.text)
+                value.length >= 3 && listOf(cleanQuery, cleanStrippedQuery).any { token ->
+                    token.length >= 3 && (value.contains(token) || token.contains(value))
+                }
+            }
+            if (matches.isNotEmpty()) return matches.singleOrNull()
         }
 
         // Case 6: Spatial position or generic image matching (e.g. "image at top-center", "first photo", "photo at top right")
@@ -450,7 +391,7 @@ class UiGroundingEngine {
         for (spatial in spatialTerms) {
             if (combinedText.contains(spatial)) {
                 val normSpatial = spatial.replace(" ", "-")
-                val matched = elements.filter { it.isImageOrThumbnail }.firstOrNull { el ->
+                val matched = elements.filter { it.isImageOrThumbnail }.singleOrNull { el ->
                     val elSpatial = getSpatialPosition(el.bounds, 1080, 2400).lowercase(Locale.ROOT)
                     elSpatial == normSpatial
                 }
@@ -460,7 +401,7 @@ class UiGroundingEngine {
 
         if (query == "image" || query == "photo" || query == "thumbnail" || query == "picture" ||
             query.contains("first photo") || query.contains("first image")) {
-            elements.firstOrNull { it.isImageOrThumbnail }?.let { return it }
+            elements.singleOrNull { it.isImageOrThumbnail }?.let { return it }
         }
 
         return null

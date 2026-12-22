@@ -1,6 +1,14 @@
 package com.jarvis.assistant.ui.chat
 
 import android.os.Bundle
+import android.net.Uri
+import android.view.WindowManager
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import com.jarvis.assistant.vision.SharedImageReader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeoutOrNull
 import com.jarvis.assistant.automation.agent.SerializedActionExecutor
 import android.view.LayoutInflater
 import android.view.View
@@ -20,6 +28,77 @@ import com.jarvis.assistant.ui.home.MainViewModel
 import kotlinx.coroutines.launch
 
 class ChatFragment : Fragment() {
+
+    private var imageDialog: AlertDialog? = null
+    private var imageJob: Job? = null
+    private var chosenImage: Uri? = null
+    private val picker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null && local && !isHidden && _binding != null) {
+            chosenImage = uri
+            if (isResumed) reviewImage()
+        }
+    }
+
+    private fun clearImage() {
+        chosenImage = null
+        imageJob?.cancel()
+        imageJob = null
+        imageDialog?.dismiss()
+        imageDialog = null
+        _binding?.let { b ->
+            b.btnReadImage.isEnabled = true
+            if (b.localReceipt.text == "Reading image on this phone…") b.localReceipt.visibility = View.GONE
+        }
+    }
+
+    private fun reviewImage() {
+        val image = chosenImage ?: return
+        chosenImage = null
+        if (!local || isHidden || _binding == null) return
+        imageDialog = AlertDialog.Builder(requireContext())
+            .setTitle("Read text on this phone")
+            .setMessage("Choose the main language. Use a JPG, PNG or WebP up to 12 MB. The preview stays separate from chat. Avoid private images.")
+            .setPositiveButton("English") { _, _ -> scan(image, false) }
+            .setNeutralButton("हिन्दी") { _, _ -> scan(image, true) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun scan(uri: Uri, hindi: Boolean) {
+        val b = _binding ?: return
+        if (!isResumed || isHidden || !local || imageJob?.isActive == true) return
+        val resolver = requireContext().applicationContext.contentResolver
+        val generation = SerializedActionExecutor.generation()
+        b.btnReadImage.isEnabled = false
+        b.localReceipt.visibility = View.VISIBLE
+        b.localReceipt.text = "Reading image on this phone…"
+        imageJob = viewLifecycleOwner.lifecycleScope.launch {
+            val result = try {
+                withTimeoutOrNull(30000L) { SharedImageReader.read(resolver, uri, hindi) }
+                    ?: "Scan timed out. Try a smaller crop."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                "Could not read this image. Choose a JPG, PNG or WebP up to 12 MB."
+            } finally {
+                if (_binding === b) {
+                    b.btnReadImage.isEnabled = true
+                    b.localReceipt.visibility = View.GONE
+                }
+            }
+            if (_binding !== b || !isResumed || isHidden || !local ||
+                SerializedActionExecutor.generation() != generation) return@launch
+            val dialog = AlertDialog.Builder(requireContext())
+                .setTitle("On-device preview")
+                .setMessage(result)
+                .setPositiveButton("Close", null)
+                .create()
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            imageDialog = dialog
+            dialog.setOnDismissListener { if (imageDialog === dialog) imageDialog = null }
+            dialog.show()
+        }
+    }
 
     private var approvalDialog: AlertDialog? = null
     private var approval: SearchApproval? = null
@@ -95,12 +174,23 @@ class ChatFragment : Fragment() {
                 .setMessage(LocalActions.HELP + "\n\nUse “YouTube pe Ghost Builds search karo” for results. Live sends text to the active Gemini session.")
                 .setPositiveButton("OK", null).show()
         }
+        binding.btnReadImage.setOnClickListener {
+            if (local && isResumed && !isHidden) {
+                try {
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    binding.localReceipt.visibility = View.VISIBLE
+                    binding.localReceipt.text = "No image picker available."
+                }
+            }
+        }
         binding.chipMode.setOnClickListener {
+            clearImage()
             local = !local
             binding.localReceipt.visibility = View.GONE
             renderMode()
         }
-        binding.btnStopTask.setOnClickListener { cancelApproval(); showLocal(LocalRequest.Stop) }
+        binding.btnStopTask.setOnClickListener { cancelApproval(); clearImage(); showLocal(LocalRequest.Stop) }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 JarvisConversationService.connectionStatus.collect { renderMode() }
@@ -112,6 +202,7 @@ class ChatFragment : Fragment() {
 
     private fun renderMode() {
         val b = _binding ?: return
+        b.btnReadImage.visibility = if (local) View.VISIBLE else View.GONE
         b.modeLabel.text = if (local) "Local" else "Live"
         b.tvChatSubtitle.text = when {
             local -> "On device"
@@ -135,12 +226,13 @@ class ChatFragment : Fragment() {
         if (text.isBlank()) return
         val request = LocalRequest.parse(text)
         if (request == LocalRequest.Stop) {
+            clearImage()
             showLocal(request)
             b.etMessageInput.text?.clear()
             return
         }
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastSubmission < 600L) return
+        if (imageJob?.isActive == true || now - lastSubmission < 600L) return
         lastSubmission = now
         if (local) {
             if (request is LocalRequest.Search) {
@@ -201,6 +293,7 @@ class ChatFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        reviewImage()
         if (_binding != null) {
             com.jarvis.assistant.util.ThemeManager.applyDynamicBackground(binding.root)
         }
@@ -208,11 +301,15 @@ class ChatFragment : Fragment() {
 
     override fun onPause() {
         cancelApproval()
+        clearImage()
         super.onPause()
     }
 
     override fun onHiddenChanged(hidden: Boolean) {
-        if (hidden) cancelApproval()
+        if (hidden) {
+            clearImage()
+            cancelApproval()
+        }
         super.onHiddenChanged(hidden)
         if (!hidden && _binding != null) {
             binding.root.visibility = View.VISIBLE
@@ -223,6 +320,7 @@ class ChatFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        clearImage()
         cancelApproval()
         _binding?.rvChatMessages?.adapter = null
         _binding = null
