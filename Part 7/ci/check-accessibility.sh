@@ -38,13 +38,22 @@ expect_log() {
 # Fixture has no accounts, credentials or permissions. Never change end-user settings.
 for cycle in 1 2; do
   adb logcat -c
+  bind_started=$(date +%s%3N)
   adb shell settings put secure enabled_accessibility_services "$service"
   expect_log 'JarvisAccessibilityService connected and active'
+  echo "Bind cycle $cycle observed after $(( $(date +%s%3N) - bind_started )) ms including ADB polling"
   before="$(adb shell pidof "$pkg")"
   test -n "$before"
+  adb shell dumpsys meminfo "$pkg" | grep -E "TOTAL PSS|TOTAL RSS" | head -2 || true
   if [[ "$cycle" = 2 ]]; then
     adb shell input keyevent KEYCODE_SLEEP
-    sleep 15
+    # Watch for silent process replacement while the screen is off.
+    for checkpoint in 1 2 3 4 5 6; do
+      sleep 10
+      test "$before" = "$(adb shell pidof "$pkg")"
+      adb shell settings get secure enabled_accessibility_services | grep -Fq "$pkg"
+    done
+    echo "PASS six background checks over 60 seconds"
     adb shell input keyevent KEYCODE_WAKEUP
     adb shell wm dismiss-keyguard
     sleep 2

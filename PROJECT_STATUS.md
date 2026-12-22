@@ -2,7 +2,7 @@
 
 Active phase **A** · 23 Dec 2026 IST · main · Personal Android build
 
-[e2ba134](https://github.com/levinhocall/Jarvis-android-/actions/runs/51162730319) passed 33 unit tests, APK checks, two Android 16 service cycles with sleep and wake, and local chat smoke tests. Device-specific switch-off is still open. Verify this batch against its own CI run. Only hand over one private test APK after Z.
+[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. Verify this batch against its own CI run. Only hand over one private test APK after Z.
 
 ## Phase A
 
@@ -13,11 +13,11 @@ Active phase **A** · 23 Dec 2026 IST · main · Personal Android build
 | A3 Lifecycle | Home records an unfinished-work flag and shows an interruption warning. No task data or automatic replay in the checkpoint | Validate Android 16 boot rebind, process loss and cold start on phone |
 | A4 Screen understanding | Bounded inspection with sensitive field filtering, same-window checks and Hindi digit masking | Check editable, protected and rapidly replaced screens in synthetic fixtures |
 | A5 Target selection | Ambiguous labels and stale numeric references are refused by the semantic resolver. Local Chat Scan reads user-selected JPG, PNG and WebP images with a bundled English or Hindi recognizer. Preview is separate from commands and chat | Check mixed-script samples, picker interruption on different Android versions, and other targeting paths |
-| A6 Actions | Local status, time, settings and previewed YouTube search in Chat. Live draft preserved when offline | Add step verification, scoped confirmations, timeout and partial-result handling |
+| A6 Actions | Local status, time, settings and previewed YouTube search in Chat. Live draft preserved when offline | Settings checks require a new matching system window within five seconds. No automatic retry. Verify real-world multi-step outcomes and avoid claiming switch changes |
 | A7 Recovery | Stop in Chat, final transcript and task executor. Pending requests invalidated on disconnect | Cover Stop during screen changes, delayed callbacks and external actions already dispatched |
-| A8 Reliability | CI unit, build, signature and emulator checks | Measure latency, resource use and longer locked/background sessions. Retain physical-device gate |
+| A8 Reliability | CI unit, build, signature, observed binding delay, memory snapshots and six locked-screen samples over a minute | Measure latency, resource use and longer locked/background sessions. Retain physical-device gate |
 
-Next batch should check the exact CI result, extend A6 verified outcomes for local actions and A7 Stop across delayed callbacks, then A8 endurance and latency. OCR filtering is best effort. Keep sensitive images out of the scanner. Recognition fixtures exercise both models on synthetic bitmaps only. Local search now requires a fresh one-use confirmation within 30 seconds. Backgrounding invalidates it. The legacy service still has a clipboard typing fallback and unverified cross-app paths. Automatic review blocked two broad service and application initializer replacements. Keep those files unchanged pending appropriate scope. No new capability for private data or background control. Timeline uses only locally observed bindings on the Permissions screen. Field selection tests are synthetic, with device integration still open. Keep pending device checks visible while continuing independent work. No need to repeat repository discovery.
+Check the exact CI revision, then continue interrupted workflow and delayed-callback tests. Add independent B routing and local provider fallbacks while phone-specific checks are open. No interim APK handoff. OCR filtering is best effort. Keep sensitive images out of the scanner. Recognition fixtures exercise both models on synthetic bitmaps only. Local search now requires a fresh one-use confirmation within 30 seconds. Backgrounding invalidates it. The legacy service still has a clipboard typing fallback and unverified cross-app paths. Automatic review blocked two broad service and application initializer replacements. Keep those files unchanged pending appropriate scope. No new capability for private data or background control. Timeline uses only locally observed bindings on the Permissions screen. Field selection tests are synthetic, with device integration still open. Keep pending device checks visible while continuing independent work. No need to repeat repository discovery.
 
 ## Remaining roadmap
 

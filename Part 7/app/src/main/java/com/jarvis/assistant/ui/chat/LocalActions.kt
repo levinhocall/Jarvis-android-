@@ -14,7 +14,7 @@ import com.jarvis.assistant.util.PermissionHelper
 internal object LocalActions {
     const val HELP = "Try status, time, Wi-Fi settings kholo, Bluetooth settings kholo or Stop. A YouTube search asks before sharing your topic."
 
-    fun run(activity: Activity, request: LocalRequest): String {
+    fun run(activity: Activity, request: LocalRequest, onSettings: (String, String) -> Unit = { _, _ -> }): String {
         if (request == LocalRequest.Stop) {
             JarvisConversationService.cancelActiveTaskFromOverlay()
             return "Stop requested. Check any action already sent to another app."
@@ -38,7 +38,9 @@ internal object LocalActions {
                     .map { it.activityInfo }.filter { it.exported }.distinctBy { it.packageName to it.name }.singleOrNull()
                     ?: return "No unique system handler for $label settings."
                 intent.setClassName(handler.packageName, handler.name)
-                dispatch(activity, intent, "Requested $label settings. No switch was changed.")
+                dispatch(activity, intent, "Requested $label settings. Window not confirmed.") {
+                    onSettings(handler.packageName, label)
+                }
             }
             is LocalRequest.Search -> {
                 val uri = Uri.Builder().scheme("https").authority("www.youtube.com").appendPath("results")
@@ -51,8 +53,9 @@ internal object LocalActions {
         }
     }
 
-    private fun dispatch(activity: Activity, intent: Intent, receipt: String): String = try {
+    private fun dispatch(activity: Activity, intent: Intent, receipt: String, onSent: () -> Unit = {}): String = try {
         activity.startActivity(intent)
+        onSent()
         receipt
     } catch (_: android.content.ActivityNotFoundException) {
         "No app available for this request."

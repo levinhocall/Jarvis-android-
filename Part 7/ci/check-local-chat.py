@@ -44,10 +44,29 @@ def tap(name):
 
 tap("tabChat")
 find("modeLabel", "Local")
+find("btnReadImage", "Scan")
 if "--after-reboot" in sys.argv:
     if find("etMessageInput").get("text", "") not in ("", "Try status, time or help"):
         raise AssertionError("A prior command appeared in the new process")
     print("PASS clean local chat on reboot")
+    tap("etMessageInput")
+    shell("input", "text", "wifi%ssettings%skholo")
+    if "mInputShown=true" in shell("dumpsys", "input_method"):
+        shell("input", "keyevent", "KEYCODE_BACK")
+    tap("btnSendMessage")
+    for _ in range(15):
+        time.sleep(0.5)
+        focus = [line for line in shell("dumpsys", "activity", "activities").splitlines()
+                 if "topResumedActivity" in line or "mResumedActivity" in line or "mFocusedApp=" in line]
+        if any("com.android.settings/" in line for line in focus):
+            break
+    else:
+        raise AssertionError("The expected emulator Settings app was not foregrounded")
+    # Never interact with a settings toggle.
+    time.sleep(1)
+    shell("am", "start", "-W", "-n", "com.jarvis.assistant/.ui.home.MainActivity")
+    find("localReceipt", "Android Settings appeared")
+    print("PASS observed the settings window without changing Wi-Fi")
     raise SystemExit(0)
 tap("etMessageInput")
 shell("input", "text", "status")

@@ -1,6 +1,8 @@
 package com.jarvis.assistant.ui.chat
 
 import android.os.Bundle
+import com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService
+import kotlinx.coroutines.flow.first
 import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.result.PickVisualMediaRequest
@@ -29,6 +31,7 @@ import kotlinx.coroutines.launch
 
 class ChatFragment : Fragment() {
 
+    private var handoffJob: Job? = null
     private var imageDialog: AlertDialog? = null
     private var imageJob: Job? = null
     private var chosenImage: Uri? = null
@@ -154,6 +157,8 @@ class ChatFragment : Fragment() {
                 .setTitle("New Conversation")
                 .setMessage("Start a new conversation and clear current history?")
                 .setPositiveButton("New Chat") { _, _ ->
+                    handoffJob?.cancel()
+                    clearImage()
                     JarvisApp.instance.chatRepository.clearHistory()
                     _binding?.let { b ->
                         b.etMessageInput.text?.clear()
@@ -175,6 +180,7 @@ class ChatFragment : Fragment() {
                 .setPositiveButton("OK", null).show()
         }
         binding.btnReadImage.setOnClickListener {
+            handoffJob?.cancel()
             if (local && isResumed && !isHidden) {
                 try {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -185,6 +191,7 @@ class ChatFragment : Fragment() {
             }
         }
         binding.chipMode.setOnClickListener {
+            handoffJob?.cancel()
             clearImage()
             local = !local
             binding.localReceipt.visibility = View.GONE
@@ -215,8 +222,45 @@ class ChatFragment : Fragment() {
 
     private fun showLocal(request: LocalRequest) {
         val b = _binding ?: return
-        b.localReceipt.text = LocalActions.run(requireActivity(), request)
+        handoffJob?.cancel()
+        val previous = JarvisAccessibilityService.uiChanges.value.revision
+        val generation = SerializedActionExecutor.generation()
+        val started = android.os.SystemClock.elapsedRealtime()
+        val connection = JarvisAccessibilityService.instance
+        var pending: SettingsHandoff? = null
+        val initial = LocalActions.run(requireActivity(), request) { owner, label ->
+            if (connection != null) pending = SettingsHandoff(owner, label, previous, generation, started)
+        }
         b.localReceipt.visibility = View.VISIBLE
+        val check = pending
+        if (check == null) {
+            b.localReceipt.text = initial
+            return
+        }
+        b.localReceipt.text = check.receipt(SettingsHandoff.Result.WAIT)
+        // Wait only for a short-lived package event. Never read settings, screen text or controls.
+        handoffJob = viewLifecycleOwner.lifecycleScope.launch {
+            fun valid() = connection === JarvisAccessibilityService.instance &&
+                generation == SerializedActionExecutor.generation()
+            var result = SettingsHandoff.Result.WAIT
+            val remaining = (SettingsHandoff.TIMEOUT - (android.os.SystemClock.elapsedRealtime() - started))
+                .coerceAtLeast(0L)
+            val observed = withTimeoutOrNull(remaining) {
+                JarvisAccessibilityService.uiChanges.first { event ->
+                    result = check.evaluate(valid(), SerializedActionExecutor.generation(),
+                        android.os.SystemClock.elapsedRealtime(), event.revision, event.packageName,
+                        event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+                    result != SettingsHandoff.Result.WAIT
+                }
+            }
+            if (_binding === b && local) {
+                b.localReceipt.text = check.receipt(when {
+                    !valid() -> SettingsHandoff.Result.INVALIDATED
+                    observed == null -> SettingsHandoff.Result.EXPIRED
+                    else -> result
+                })
+            }
+        }
     }
 
     private fun sendMessage() {
@@ -307,6 +351,7 @@ class ChatFragment : Fragment() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         if (hidden) {
+            handoffJob?.cancel()
             clearImage()
             cancelApproval()
         }
@@ -320,6 +365,8 @@ class ChatFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        handoffJob?.cancel()
+        handoffJob = null
         clearImage()
         cancelApproval()
         _binding?.rvChatMessages?.adapter = null
