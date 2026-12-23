@@ -2,7 +2,7 @@
 
 Active phase **A** · 23 Dec 2026 IST · main · Personal Android build
 
-[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. Verify this batch against its own CI run. Only hand over one private test APK after Z.
+[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. [20b6a40](https://github.com/levinhocall/Jarvis-android-/actions/runs/51169047294) passed 48 unit tests, APK checks, six locked-screen samples over one minute and reboot rebind. Its settings-return UI fixture failed because the fixture did not clear the system Settings activity from JARVIS's task. The exact app result had been emitted. This batch fixes that fixture and must pass its own CI. Only hand over one private test APK after Z.
 
 ## Phase A
 

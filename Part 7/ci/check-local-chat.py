@@ -64,7 +64,9 @@ if "--after-reboot" in sys.argv:
         raise AssertionError("The expected emulator Settings app was not foregrounded")
     # Never interact with a settings toggle.
     time.sleep(1)
-    shell("am", "start", "-W", "-n", "com.jarvis.assistant/.ui.home.MainActivity")
+    shell("am", "start", "-W", "-f", "0x04000000", "-n",
+          "com.jarvis.assistant/.ui.home.MainActivity")
+    find("modeLabel", "Local")
     find("localReceipt", "Android Settings appeared")
     print("PASS observed the settings window without changing Wi-Fi")
     raise SystemExit(0)
