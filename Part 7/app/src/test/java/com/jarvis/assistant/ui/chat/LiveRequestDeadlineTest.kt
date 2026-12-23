@@ -23,4 +23,10 @@ class LiveRequestDeadlineTest {
         assertEquals(LiveRequestDeadline.State.CANCELLED, ticket.evaluate(101, 3, false, true))
         assertEquals(LiveRequestDeadline.State.CANCELLED, ticket.evaluate(101, 3, true, false))
     }
+
+    @Test fun recoveryRestoresOriginalOnlyWhenCurrentInputIsEmpty() {
+        val pending = LiveRequestDeadline(3, 100, "explain quantum computing")
+        assertEquals("explain quantum computing", pending.recoverDraft(""))
+        assertEquals("new draft", pending.recoverDraft("new draft"))
+    }
 }

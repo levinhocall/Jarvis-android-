@@ -125,9 +125,11 @@ class ChatFragment : Fragment() {
         liveWaitJob = null
     }
 
-    private fun waitForLiveResponse(baseline: Int) {
+    private fun waitForLiveResponse(baseline: Int, originalDraft: String) {
         cancelLiveWait()
-        val ticket = LiveRequestDeadline(baseline, android.os.SystemClock.elapsedRealtime())
+        val ticket = LiveRequestDeadline(
+            baseline, android.os.SystemClock.elapsedRealtime(), originalDraft
+        )
         liveDeadline = ticket
         liveWaitJob = viewLifecycleOwner.lifecycleScope.launch {
             delay(LiveRequestDeadline.TIMEOUT_MS)
@@ -136,15 +138,35 @@ class ChatFragment : Fragment() {
                 android.os.SystemClock.elapsedRealtime(), viewModel.chatTurns.value.size,
                 JarvisConversationService.connectionStatus.value == "LIVE", true
             )
-            if (state == LiveRequestDeadline.State.TIMED_OUT) {
-                viewModel.setLocalActionReceipt("Live response timed out. Message was sent once; no automatic retry.")
-            }
-            if (state != LiveRequestDeadline.State.WAITING) {
-                liveDeadline = null
-                liveWaitJob = null
+            when (state) {
+                LiveRequestDeadline.State.TIMED_OUT -> recoverLiveDraft(
+                    ticket, "Live response timed out. Draft restored for review; no automatic retry."
+                )
+                LiveRequestDeadline.State.CANCELLED -> recoverLiveDraft(
+                    ticket, "Live disconnected before replying. Draft restored for review; no automatic retry."
+                )
+                LiveRequestDeadline.State.COMPLETED -> cancelLiveWait()
+                LiveRequestDeadline.State.WAITING -> Unit
             }
         }
     }
+    private fun recoverLiveDraft(ticket: LiveRequestDeadline, message: String) {
+        if (liveDeadline !== ticket) return
+        val b = _binding ?: return
+        val current = b.etMessageInput.text?.toString().orEmpty()
+        val recovered = ticket.recoverDraft(current)
+        if (recovered != current) {
+            b.etMessageInput.setText(recovered)
+            b.etMessageInput.setSelection(recovered.length)
+        }
+        val receipt = if (recovered == ticket.originalDraft) message
+            else "Live stopped before replying. Your current draft was kept; no automatic retry."
+        viewModel.setLocalActionReceipt(receipt)
+        b.localReceipt.text = receipt
+        b.localReceipt.visibility = View.VISIBLE
+        cancelLiveWait()
+    }
+
     private var lastSubmission = -1000L
     private var _binding: FragmentChatBinding? = null
     private val binding get() = _binding!!
@@ -240,7 +262,16 @@ class ChatFragment : Fragment() {
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                JarvisConversationService.connectionStatus.collect { renderMode() }
+                JarvisConversationService.connectionStatus.collect { status ->
+                    renderMode()
+                    val ticket = liveDeadline
+                    if (ticket != null && status != "LIVE") {
+                        recoverLiveDraft(
+                            ticket,
+                            "Live disconnected before replying. Draft restored for review; no automatic retry."
+                        )
+                    }
+                }
             }
         }
         renderMode()
@@ -400,7 +431,7 @@ class ChatFragment : Fragment() {
             b.etMessageInput.text?.clear()
             viewModel.clearLocalActionReceipt()
             b.localReceipt.visibility = View.GONE
-            waitForLiveResponse(baseline)
+            waitForLiveResponse(baseline, draft)
         } else {
             b.localReceipt.text = "Draft kept. Start a Live session or switch to Local."
             b.localReceipt.visibility = View.VISIBLE
