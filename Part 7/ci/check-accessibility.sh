@@ -29,6 +29,11 @@ timeout 160 adb shell am instrument -w -e class com.jarvis.assistant.vision.Imag
 grep -F 'OK (4 tests)' "$RUNNER_TEMP/ocr-result"
 echo "PASS English and Hindi OCR, changed labels and private input fixtures"
 
+timeout 80 adb shell am instrument -w -e class com.jarvis.assistant.data.preferences.ChatDraftPersistenceTest \
+    com.jarvis.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/chat-draft-result"
+grep -F 'OK (2 tests)' "$RUNNER_TEMP/chat-draft-result"
+echo "PASS encrypted multilingual chat draft persistence and clearing"
+
 pkg=com.jarvis.assistant
 service="$pkg/.automation.accessibility.JarvisAccessibilityService"
 adb shell am start -W -n "$pkg/.ui.home.MainActivity"

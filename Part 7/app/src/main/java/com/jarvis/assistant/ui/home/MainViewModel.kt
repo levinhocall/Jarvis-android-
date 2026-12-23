@@ -12,6 +12,7 @@ import com.jarvis.assistant.data.model.ConversationState
 import com.jarvis.assistant.data.preferences.AppPreferences
 import com.jarvis.assistant.util.PermissionHelper
 import com.jarvis.assistant.ui.chat.ChatMode
+import com.jarvis.assistant.ui.chat.ChatDraftPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -62,6 +63,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val next = _chatMode.value.next()
         _chatMode.value = next
         return next
+    }
+
+    private val _chatDraft = MutableStateFlow(ChatDraftPolicy.normalize(preferences.chatDraft))
+    val chatDraft: StateFlow<String> = _chatDraft.asStateFlow()
+    private var chatDraftSaveJob: Job? = null
+
+    fun updateChatDraft(value: CharSequence?) {
+        val normalized = ChatDraftPolicy.normalize(value)
+        if (_chatDraft.value == normalized) return
+        _chatDraft.value = normalized
+        chatDraftSaveJob?.cancel()
+        chatDraftSaveJob = viewModelScope.launch {
+            delay(250L)
+            if (_chatDraft.value == normalized) preferences.chatDraft = normalized
+        }
+    }
+
+    fun clearChatDraft() {
+        chatDraftSaveJob?.cancel()
+        chatDraftSaveJob = null
+        _chatDraft.value = ""
+        preferences.chatDraft = ""
     }
 
     private val _localActionReceipt = MutableStateFlow<String?>(null)
@@ -193,6 +216,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         timeClockJob?.cancel()
+        chatDraftSaveJob?.cancel()
+        preferences.chatDraft = _chatDraft.value
         // Deliberately NOT stopping JarvisConversationService here. The
         // Activity/ViewModel being torn down (e.g. the app swiped away from
         // Recents) must not stop the mic or the live conversation - that's

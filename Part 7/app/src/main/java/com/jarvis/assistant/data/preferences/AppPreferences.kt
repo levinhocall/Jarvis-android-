@@ -48,6 +48,7 @@ class AppPreferences(context: Context) {
         private const val KEY_USER_NAME = "key_user_name"
         private const val KEY_MIC_MUTED = "key_mic_muted"
         private const val KEY_CHAT_HISTORY = "key_chat_history"
+        private const val KEY_CHAT_DRAFT = "key_chat_draft"
         private const val KEY_FAVORITE_SONG = "key_favorite_song"
         private const val KEY_FAVORITE_APP = "key_favorite_app"
         private const val KEY_SONG_COUNTS = "key_song_counts"
@@ -396,6 +397,15 @@ class AppPreferences(context: Context) {
         }
         return favoriteSong
     }
+
+    var chatDraft: String
+        get() = secureApiPrefs?.getString(KEY_CHAT_DRAFT, "")?.take(4_000).orEmpty()
+        set(value) {
+            val secure = secureApiPrefs ?: return
+            val bounded = value.take(4_000)
+            if (bounded.isEmpty()) secure.edit().remove(KEY_CHAT_DRAFT).apply()
+            else secure.edit().putString(KEY_CHAT_DRAFT, bounded).apply()
+        }
 
     fun loadChatHistory(): List<ChatTurn> {
         val json = prefs.getString(KEY_CHAT_HISTORY, null) ?: return emptyList()

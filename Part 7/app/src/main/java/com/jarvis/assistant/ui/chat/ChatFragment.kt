@@ -1,6 +1,8 @@
 package com.jarvis.assistant.ui.chat
 
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import com.jarvis.assistant.automation.accessibility.JarvisAccessibilityService
 import kotlinx.coroutines.flow.first
 import android.net.Uri
@@ -33,6 +35,7 @@ import kotlinx.coroutines.launch
 class ChatFragment : Fragment() {
 
     private var liveWaitJob: Job? = null
+    private var draftWatcher: TextWatcher? = null
     private var liveDeadline: LiveRequestDeadline? = null
     private var handoffJob: Job? = null
     private var imageDialog: AlertDialog? = null
@@ -199,6 +202,19 @@ class ChatFragment : Fragment() {
         }
         binding.rvChatMessages.adapter = chatAdapter
 
+        val savedDraft = viewModel.chatDraft.value
+        if (savedDraft.isNotEmpty()) {
+            binding.etMessageInput.setText(savedDraft)
+            binding.etMessageInput.setSelection(savedDraft.length)
+        }
+        draftWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                viewModel.updateChatDraft(s)
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        }.also(binding.etMessageInput::addTextChangedListener)
+
         // Send Message
         binding.btnSendMessage.setOnClickListener {
             sendMessage()
@@ -217,6 +233,7 @@ class ChatFragment : Fragment() {
                     JarvisApp.instance.chatRepository.clearHistory()
                     _binding?.let { b ->
                         b.etMessageInput.text?.clear()
+                        viewModel.clearChatDraft()
                         b.localReceipt.visibility = View.GONE
                     }
                 }
@@ -378,6 +395,7 @@ class ChatFragment : Fragment() {
             clearImage()
             showLocal(request)
             b.etMessageInput.text?.clear()
+            viewModel.clearChatDraft()
             return
         }
         val now = android.os.SystemClock.elapsedRealtime()
@@ -429,6 +447,7 @@ class ChatFragment : Fragment() {
         val baseline = viewModel.chatTurns.value.size
         if (JarvisConversationService.sendTextMessage(text)) {
             b.etMessageInput.text?.clear()
+            viewModel.clearChatDraft()
             viewModel.clearLocalActionReceipt()
             b.localReceipt.visibility = View.GONE
             waitForLiveResponse(baseline, draft)
@@ -496,7 +515,11 @@ class ChatFragment : Fragment() {
         cancelLiveWait()
         clearImage()
         cancelApproval()
-        _binding?.rvChatMessages?.adapter = null
+        _binding?.let { b ->
+            draftWatcher?.let(b.etMessageInput::removeTextChangedListener)
+            b.rvChatMessages.adapter = null
+        }
+        draftWatcher = null
         _binding = null
         super.onDestroyView()
     }
