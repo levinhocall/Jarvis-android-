@@ -20,15 +20,18 @@ class ChatHistoryBottomSheet : BottomSheetDialogFragment() {
 
     private var _binding: SheetChatHistoryBinding? = null
     private val binding get() = _binding!!
-    private val adapter = ChatAdapter { turn ->
-        ChatHistorySelection.editableDraft(turn.userTranscript)?.let { draft ->
-            parentFragmentManager.setFragmentResult(
-                REQUEST_EDIT_DRAFT,
-                bundleOf(RESULT_DRAFT to draft)
-            )
-            dismiss()
-        }
-    }
+    private val adapter = ChatAdapter(
+        onUserMessageSelected = { turn ->
+            ChatHistorySelection.editableDraft(turn.userTranscript)?.let { draft ->
+                parentFragmentManager.setFragmentResult(
+                    REQUEST_EDIT_DRAFT,
+                    bundleOf(RESULT_DRAFT to draft)
+                )
+                dismiss()
+            }
+        },
+        onTurnDelete = ::confirmDelete
+    )
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -64,6 +67,22 @@ class ChatHistoryBottomSheet : BottomSheetDialogFragment() {
                 .setNegativeButton("Cancel", null)
                 .show()
         }
+    }
+
+    private fun confirmDelete(turn: com.jarvis.assistant.data.model.ChatTurn) {
+        if (!isAdded || _binding == null) return
+        val preview = ChatHistorySelection.editableDraft(turn.userTranscript)
+            ?.replace("\n", " ")
+            ?.take(90)
+            ?: "Audio conversation"
+        AlertDialog.Builder(requireContext())
+            .setTitle("Delete this turn?")
+            .setMessage("This removes only the selected saved turn from this phone.\n\n$preview")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ ->
+                JarvisApp.instance.chatRepository.deleteTurn(turn.id)
+            }
+            .show()
     }
 
     private fun updateList(turns: List<com.jarvis.assistant.data.model.ChatTurn>) {

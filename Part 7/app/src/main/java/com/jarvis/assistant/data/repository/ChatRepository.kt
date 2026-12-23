@@ -46,6 +46,16 @@ class ChatRepository(private val preferences: AppPreferences) {
     }
 
     @Synchronized
+    fun deleteTurn(id: String): Boolean {
+        val current = _turns.value
+        val updated = ChatHistoryMutation.removeById(current, id)
+        if (updated === current) return false
+        _turns.value = updated
+        preferences.saveChatHistory(updated)
+        return true
+    }
+
+    @Synchronized
     fun clearHistory() {
         _turns.value = emptyList()
         preferences.clearChatHistory()

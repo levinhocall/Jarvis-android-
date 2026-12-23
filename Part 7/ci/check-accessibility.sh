@@ -34,6 +34,11 @@ timeout 80 adb shell am instrument -w -e class com.jarvis.assistant.data.prefere
 grep -F 'OK (2 tests)' "$RUNNER_TEMP/chat-draft-result"
 echo "PASS encrypted multilingual chat draft persistence and clearing"
 
+timeout 80 adb shell am instrument -w -e class com.jarvis.assistant.data.repository.ChatHistoryDeletePersistenceTest \
+    com.jarvis.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/chat-delete-result"
+grep -F 'OK (1 test)' "$RUNNER_TEMP/chat-delete-result"
+echo "PASS selected chat turn deletion persistence"
+
 pkg=com.jarvis.assistant
 service="$pkg/.automation.accessibility.JarvisAccessibilityService"
 adb shell am start -W -n "$pkg/.ui.home.MainActivity"

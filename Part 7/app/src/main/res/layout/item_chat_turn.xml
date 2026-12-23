@@ -78,4 +78,16 @@
             tools:text="Online and ready. How can I assist you today, Boss?" />
     </LinearLayout>
 
+    <ImageButton
+        android:id="@+id/btnDeleteTurn"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="end"
+        android:layout_marginTop="4dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Delete this saved turn"
+        android:padding="10dp"
+        android:src="@drawable/ic_delete"
+        android:tint="?attr/themeTextMuted" />
+
 </LinearLayout>
