@@ -83,8 +83,17 @@ if "--after-reboot" in sys.argv:
         raise AssertionError("The expected emulator Settings app was not foregrounded")
     # Never interact with a settings toggle.
     time.sleep(1)
-    shell("am", "start", "-W", "-f", "0x04000000", "-n",
-          "com.jarvis.assistant/.ui.home.MainActivity")
+    returned = False
+    for _ in range(4):
+        shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(0.6)
+        resumed = [line for line in shell("dumpsys", "activity", "activities").splitlines()
+                   if "topResumedActivity" in line or "mResumedActivity" in line]
+        if any("com.jarvis.assistant/.ui.home.MainActivity" in line for line in resumed):
+            returned = True
+            break
+    if not returned:
+        raise AssertionError("Back did not return to the existing JARVIS task")
     tap("tabChat")
     find("modeLabel", "Auto")
     find("localReceipt", "Android Settings appeared")
