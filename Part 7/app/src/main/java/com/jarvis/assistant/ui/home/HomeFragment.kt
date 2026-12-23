@@ -444,8 +444,8 @@ class HomeFragment : Fragment() {
                             binding.tvLiveErrorMessage.text = error.message
                             binding.btnFixLiveError.text = error.actionText
 
-                            when (error.errorCode) {
-                                "API_KEY_INVALID", "API_KEY_MISSING" -> {
+                            when (LiveErrorActionPolicy.actionFor(error.errorCode)) {
+                                LiveErrorAction.API_SETTINGS -> {
                                     binding.ivLiveErrorIcon.setImageResource(R.drawable.ic_warning)
                                     binding.ivLiveErrorIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#EF4444"))
                                     binding.tvLiveErrorTitle.setTextColor(Color.parseColor("#EF4444"))
@@ -453,7 +453,7 @@ class HomeFragment : Fragment() {
                                         startActivity(Intent(requireContext(), com.jarvis.assistant.ui.settings.ApiConnectionActivity::class.java))
                                     }
                                 }
-                                "ACCESSIBILITY_DISABLED" -> {
+                                LiveErrorAction.ACCESSIBILITY_SETTINGS -> {
                                     binding.ivLiveErrorIcon.setImageResource(R.drawable.ic_settings_shield)
                                     binding.ivLiveErrorIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#F59E0B"))
                                     binding.tvLiveErrorTitle.setTextColor(Color.parseColor("#F59E0B"))
@@ -461,7 +461,7 @@ class HomeFragment : Fragment() {
                                         PermissionHelper.openAccessibilitySettings(requireContext())
                                     }
                                 }
-                                "PERMISSIONS_MISSING" -> {
+                                LiveErrorAction.PERMISSIONS -> {
                                     binding.ivLiveErrorIcon.setImageResource(R.drawable.ic_settings_shield)
                                     binding.ivLiveErrorIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#F59E0B"))
                                     binding.tvLiveErrorTitle.setTextColor(Color.parseColor("#F59E0B"))
@@ -469,12 +469,12 @@ class HomeFragment : Fragment() {
                                         startActivity(Intent(requireContext(), com.jarvis.assistant.ui.permission.PermissionActivity::class.java))
                                     }
                                 }
-                                else -> {
+                                LiveErrorAction.RETRY -> {
                                     binding.ivLiveErrorIcon.setImageResource(R.drawable.ic_warning)
                                     binding.ivLiveErrorIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#EF4444"))
                                     binding.tvLiveErrorTitle.setTextColor(Color.parseColor("#EF4444"))
                                     binding.btnFixLiveError.setOnClickListener {
-                                        (activity as? MainActivity)?.handleMicOrOrbClick()
+                                        viewModel.retryLiveConnection()
                                     }
                                 }
                             }

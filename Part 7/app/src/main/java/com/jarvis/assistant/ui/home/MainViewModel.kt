@@ -79,6 +79,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         JarvisConversationService.clearLiveError()
     }
 
+    fun retryLiveConnection() {
+        sendServiceAction(JarvisConversationService.ACTION_RETRY_LIVE)
+    }
+
     private val _isMicMuted = MutableStateFlow(preferences.isMicMuted)
     val isMicMuted: StateFlow<Boolean> = _isMicMuted.asStateFlow()
 

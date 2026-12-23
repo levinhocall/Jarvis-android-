@@ -89,6 +89,7 @@ class JarvisConversationService : Service() {
 
     companion object {
         const val ACTION_START_CONVERSATION = "com.jarvis.assistant.START_CONVERSATION"
+        const val ACTION_RETRY_LIVE = "com.jarvis.assistant.RETRY_LIVE"
         const val ACTION_STOP_ALL = "com.jarvis.assistant.STOP_ALL"
         const val ACTION_ENTER_STANDBY = "com.jarvis.assistant.ENTER_STANDBY"
 
@@ -683,6 +684,7 @@ class JarvisConversationService : Service() {
                 beginActiveConversation()
             }
             ACTION_ENTER_STANDBY -> enterStandby(announce = false)
+            ACTION_RETRY_LIVE -> retryActiveConversation()
             ACTION_STOP_ALL -> {
                 fullStop()
                 return START_NOT_STICKY
@@ -700,6 +702,20 @@ class JarvisConversationService : Service() {
     // ---------------------------------------------------------------------
     // Active conversation
     // ---------------------------------------------------------------------
+
+    private fun retryActiveConversation() {
+        _liveError.value = null
+        if (!_isSessionOn.value) {
+            beginActiveConversation()
+            return
+        }
+        // Use a fresh socket owner so callbacks from the failed connection cannot reconnect it.
+        stopActiveConversation()
+        serviceScope.launch {
+            delay(250L)
+            if (!_isSessionOn.value) beginActiveConversation()
+        }
+    }
 
     private suspend fun generateCurrentSystemPrompt(): String {
         val app = application as? JarvisApp ?: return ""
@@ -1292,7 +1308,7 @@ class JarvisConversationService : Service() {
                                         title = "API QUOTA EXHAUSTED",
                                         message = "Gemini API quota or rate limit exceeded. Please check your Google AI Studio plan.",
                                         errorCode = "QUOTA_EXCEEDED",
-                                        actionText = "CHECK PLAN"
+                                        actionText = "API SETTINGS"
                                     )
                                 }
                                 else -> {
