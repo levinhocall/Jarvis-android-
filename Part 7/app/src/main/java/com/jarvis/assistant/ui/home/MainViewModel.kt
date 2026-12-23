@@ -11,6 +11,7 @@ import com.jarvis.assistant.data.model.ChatTurn
 import com.jarvis.assistant.data.model.ConversationState
 import com.jarvis.assistant.data.preferences.AppPreferences
 import com.jarvis.assistant.util.PermissionHelper
+import com.jarvis.assistant.ui.chat.ChatMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -54,6 +55,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Process-local only. Keeps short action receipts across fragment replacement,
     // while process death or reboot clears them and cannot replay prior work.
+    private val _chatMode = MutableStateFlow(ChatMode.AUTO)
+    val chatMode: StateFlow<ChatMode> = _chatMode.asStateFlow()
+
+    fun cycleChatMode(): ChatMode {
+        val next = _chatMode.value.next()
+        _chatMode.value = next
+        return next
+    }
+
     private val _localActionReceipt = MutableStateFlow<String?>(null)
     val localActionReceipt: StateFlow<String?> = _localActionReceipt.asStateFlow()
 

@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.jarvis.assistant.vision.SharedImageReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import com.jarvis.assistant.automation.agent.SerializedActionExecutor
 import android.view.LayoutInflater
@@ -31,6 +32,8 @@ import kotlinx.coroutines.launch
 
 class ChatFragment : Fragment() {
 
+    private var liveWaitJob: Job? = null
+    private var liveDeadline: LiveRequestDeadline? = null
     private var handoffJob: Job? = null
     private var imageDialog: AlertDialog? = null
     private var imageJob: Job? = null
@@ -113,8 +116,35 @@ class ChatFragment : Fragment() {
         approvalDialog = null
     }
 
-    private var mode = ChatMode.AUTO
+    private val mode: ChatMode get() = viewModel.chatMode.value
     private val local: Boolean get() = mode != ChatMode.LIVE
+
+    private fun cancelLiveWait() {
+        liveDeadline = null
+        liveWaitJob?.cancel()
+        liveWaitJob = null
+    }
+
+    private fun waitForLiveResponse(baseline: Int) {
+        cancelLiveWait()
+        val ticket = LiveRequestDeadline(baseline, android.os.SystemClock.elapsedRealtime())
+        liveDeadline = ticket
+        liveWaitJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(LiveRequestDeadline.TIMEOUT_MS)
+            if (liveDeadline !== ticket || _binding == null) return@launch
+            val state = ticket.evaluate(
+                android.os.SystemClock.elapsedRealtime(), viewModel.chatTurns.value.size,
+                JarvisConversationService.connectionStatus.value == "LIVE", true
+            )
+            if (state == LiveRequestDeadline.State.TIMED_OUT) {
+                viewModel.setLocalActionReceipt("Live response timed out. Message was sent once; no automatic retry.")
+            }
+            if (state != LiveRequestDeadline.State.WAITING) {
+                liveDeadline = null
+                liveWaitJob = null
+            }
+        }
+    }
     private var lastSubmission = -1000L
     private var _binding: FragmentChatBinding? = null
     private val binding get() = _binding!!
@@ -159,6 +189,7 @@ class ChatFragment : Fragment() {
                 .setMessage("Start a new conversation and clear current history?")
                 .setPositiveButton("New Chat") { _, _ ->
                     handoffJob?.cancel()
+                    cancelLiveWait()
                     clearImage()
                     viewModel.clearLocalActionReceipt()
                     JarvisApp.instance.chatRepository.clearHistory()
@@ -195,12 +226,18 @@ class ChatFragment : Fragment() {
         binding.chipMode.setOnClickListener {
             handoffJob?.cancel()
             clearImage()
-            mode = mode.next()
+            viewModel.cycleChatMode()
+            cancelLiveWait()
             viewModel.clearLocalActionReceipt()
             binding.localReceipt.visibility = View.GONE
             renderMode()
         }
-        binding.btnStopTask.setOnClickListener { cancelApproval(); clearImage(); showLocal(LocalRequest.Stop) }
+        binding.btnStopTask.setOnClickListener {
+            cancelLiveWait()
+            cancelApproval()
+            clearImage()
+            showLocal(LocalRequest.Stop)
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 JarvisConversationService.connectionStatus.collect { renderMode() }
@@ -306,6 +343,7 @@ class ChatFragment : Fragment() {
         if (text.isBlank()) return
         val request = LocalRequest.parse(text)
         if (request == LocalRequest.Stop) {
+            cancelLiveWait()
             clearImage()
             showLocal(request)
             b.etMessageInput.text?.clear()
@@ -357,10 +395,12 @@ class ChatFragment : Fragment() {
             b.localReceipt.visibility = View.VISIBLE
             return
         }
+        val baseline = viewModel.chatTurns.value.size
         if (JarvisConversationService.sendTextMessage(text)) {
             b.etMessageInput.text?.clear()
             viewModel.clearLocalActionReceipt()
             b.localReceipt.visibility = View.GONE
+            waitForLiveResponse(baseline)
         } else {
             b.localReceipt.text = "Draft kept. Start a Live session or switch to Local."
             b.localReceipt.visibility = View.VISIBLE
@@ -371,6 +411,14 @@ class ChatFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.chatTurns.collect { turns ->
+                    liveDeadline?.let { ticket ->
+                        if (ticket.evaluate(android.os.SystemClock.elapsedRealtime(), turns.size,
+                                JarvisConversationService.connectionStatus.value == "LIVE", true
+                            ) == LiveRequestDeadline.State.COMPLETED) {
+                            cancelLiveWait()
+                            viewModel.clearLocalActionReceipt()
+                        }
+                    }
                     val target = _binding ?: return@collect
                     chatAdapter.submitList(turns) {
                         if (_binding === target && turns.isNotEmpty()) {
@@ -414,6 +462,7 @@ class ChatFragment : Fragment() {
     override fun onDestroyView() {
         handoffJob?.cancel()
         handoffJob = null
+        cancelLiveWait()
         clearImage()
         cancelApproval()
         _binding?.rvChatMessages?.adapter = null

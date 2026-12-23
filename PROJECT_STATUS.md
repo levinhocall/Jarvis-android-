@@ -2,7 +2,7 @@
 
 Active phase **A**, Phase B implementation started after automated A checks · 23 Dec 2026 IST · main · Personal Android build
 
-[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. [776a1e3](https://github.com/levinhocall/Jarvis-android-/actions/runs/51220689933) passed 58 unit tests, APK checks, English and Hindi OCR instrumentation, locked-screen checks, review cancellation and reboot rebind. The remaining fixture failure was caused by CLEAR_TOP recreating MainActivity before checking the process-local receipt. This batch uses Back navigation to the existing task, matching the user flow. Only hand over one private test APK after Z.
+[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. [d9017d5](https://github.com/levinhocall/Jarvis-android-/actions/runs/51222654822) passed 58 unit tests, APK and signature checks, English and Hindi OCR instrumentation, six locked-screen samples, review cancellation, reboot rebind and verified Settings return. The physical-phone Accessibility switch-off gate remains open. Only hand over one private test APK after Z.
 
 ## Phase A
 
@@ -25,7 +25,7 @@ All rows are open. Existing features count only after integration and tests.
 
 | Phase | Acceptance goal |
 | --- | --- |
-| B | Auto mode keeps Stop and recognized utilities local, routes open questions to an already-connected Live session, and retains drafts when unavailable. The mode cycle is Auto, Local, Live. Provider selection, timeout UI and failover remain open |
+| B | Auto mode keeps Stop and recognized utilities local, routes open questions to an already-connected Live session, and retains drafts when unavailable. Auto, Local and Live remain selected across fragment replacement. A sent Live message times out visibly after 20 seconds without retry. Provider selection and failover remain open |
 | C | Chat history, editing, retry, cancellation and drafts through rotation and offline use |
 | D | Opt-in local memory with inspect, edit, export and delete |
 | E | Echo control, audio focus, interruptions and headset routing |
