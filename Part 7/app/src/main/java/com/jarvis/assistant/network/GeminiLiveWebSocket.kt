@@ -11,6 +11,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 
 class GeminiLiveWebSocket(
     private val apiKey: String,
@@ -53,6 +54,7 @@ class GeminiLiveWebSocket(
     private val isConnected = AtomicBoolean(false)
     private val isSetupComplete = AtomicBoolean(false)
     private val isManuallyStopped = AtomicBoolean(false)
+    private val reconnectAttempts = AtomicInteger(0)
     private var coroutineScope: CoroutineScope? = null
 
     private var sessionRenewalJob: Job? = null
@@ -64,6 +66,7 @@ class GeminiLiveWebSocket(
     fun connect(scope: CoroutineScope) {
         coroutineScope = scope
         isManuallyStopped.set(false)
+        reconnectAttempts.set(0)
         initiateConnection()
     }
 
@@ -128,7 +131,7 @@ class GeminiLiveWebSocket(
                     if (isQuotaError) {
                         Log.w(TAG, "Gemini rate-limited or connection collision (code=$code, reason=$reason). Retrying in cooldown...")
                         listener.onConnectionStateChanged("COOLDOWN • RETRYING")
-                        scheduleReconnect()
+                        scheduleReconnect(cooldown = true)
                         return
                     }
 
@@ -187,7 +190,7 @@ class GeminiLiveWebSocket(
                     if (isQuotaError) {
                         Log.w(TAG, "Quota / rate limit hit (HTTP $code: $errorMsg). Retrying in cooldown...")
                         listener.onConnectionStateChanged("COOLDOWN • RETRYING")
-                        scheduleReconnect()
+                        scheduleReconnect(cooldown = true)
                         return
                     }
 
@@ -685,6 +688,7 @@ class GeminiLiveWebSocket(
             if (json.has("setupComplete")) {
                 Log.i(TAG, "Server acknowledged setup: setupComplete received. Session is now LIVE!")
                 if (!isSetupComplete.getAndSet(true)) {
+                    reconnectAttempts.set(0)
                     listener.onConnectionStateChanged("LIVE")
                     startSessionRenewal()
                 }
@@ -694,6 +698,7 @@ class GeminiLiveWebSocket(
             // Ensure session is marked ready if server sends content before explicit setupComplete
             if (!isSetupComplete.get() && (json.has("serverContent") || json.has("toolCall"))) {
                 isSetupComplete.set(true)
+                reconnectAttempts.set(0)
                 listener.onConnectionStateChanged("LIVE")
                 startSessionRenewal()
             }
@@ -938,12 +943,23 @@ class GeminiLiveWebSocket(
         }
     }
 
-    private fun scheduleReconnect() {
+    private fun scheduleReconnect(cooldown: Boolean = false) {
         reconnectJob?.cancel()
+        val attempt = reconnectAttempts.getAndIncrement()
+        val plan = GeminiReconnectPolicy.plan(attempt, cooldown)
+        if (!plan.shouldRetry) {
+            listener.onError(
+                "Live connection paused after repeated failures. Tap Live again to retry.",
+                isFatal = true,
+                errorCode = "RETRY_LIMIT_REACHED"
+            )
+            listener.onConnectionStateChanged("OFFLINE • RETRY REQUIRED")
+            return
+        }
         reconnectJob = coroutineScope?.launch(Dispatchers.IO) {
-            delay(500)
+            delay(plan.delayMillis)
             if (!isManuallyStopped.get()) {
-                Log.d(TAG, "Attempting auto-reconnect...")
+                Log.d(TAG, "Attempting bounded auto-reconnect #${attempt + 1} after ${plan.delayMillis}ms")
                 initiateConnection()
             }
         }
