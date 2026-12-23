@@ -16,6 +16,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.jarvis.assistant.JarvisApp
 import com.jarvis.assistant.R
 import com.jarvis.assistant.data.model.GeminiConstants
+import com.jarvis.assistant.network.GeminiModelPolicy
 import com.jarvis.assistant.databinding.FragmentSettingsBinding
 import com.jarvis.assistant.ui.memory.MemoryActivity
 import com.jarvis.assistant.ui.permission.PermissionActivity
@@ -109,8 +110,11 @@ class SettingsFragment : Fragment() {
         binding.switchSilentMode.isChecked = preferences.isSilentExecutionMode
 
         // Model
-        val modelDisplay = preferences.aiModel.removePrefix("models/")
-        binding.tvCurrentModel.text = "$modelDisplay • Live WebSocket"
+        val resolution = GeminiModelPolicy.resolve(preferences.aiModel)
+        val modelDisplay = resolution.effective.removePrefix("models/")
+        binding.tvCurrentModel.text = if (resolution.usedFallback)
+            "$modelDisplay • Live fallback"
+        else "$modelDisplay • Live WebSocket"
 
         // Theme
         binding.tvCurrentTheme.text = when (preferences.appTheme) {

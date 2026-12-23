@@ -13,6 +13,7 @@ import com.google.android.material.snackbar.Snackbar
 import com.jarvis.assistant.JarvisApp
 import com.jarvis.assistant.R
 import com.jarvis.assistant.data.model.GeminiConstants
+import com.jarvis.assistant.network.GeminiModelPolicy
 import com.jarvis.assistant.databinding.ActivityApiConnectionBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -166,12 +167,16 @@ class ApiConnectionActivity : AppCompatActivity() {
             Snackbar.make(binding.root, e.message ?: "Secure key storage is unavailable.", Snackbar.LENGTH_LONG).show()
             return
         }
-        preferences.aiModel = selectedModel
+        val resolution = GeminiModelPolicy.resolve(selectedModel)
+        preferences.aiModel = resolution.effective
         preferences.customEndpoint = customEp
         com.jarvis.assistant.background.JarvisConversationService.clearLiveError()
         com.jarvis.assistant.background.JarvisConversationService.restartSession()
 
-        Toast.makeText(this, "API & Connection settings saved!", Toast.LENGTH_SHORT).show()
+        val savedMessage = resolution.fallbackReason
+            ?.let { "Saved with " + resolution.effective.removePrefix("models/") + ": " + it }
+            ?: "API & Connection settings saved!"
+        Toast.makeText(this, savedMessage, Toast.LENGTH_LONG).show()
         finish()
     }
 }

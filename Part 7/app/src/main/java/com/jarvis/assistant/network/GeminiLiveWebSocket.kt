@@ -43,11 +43,11 @@ class GeminiLiveWebSocket(
 
     private val client = sharedClient
 
-    private var activeModel: String = when (model) {
-        GeminiConstants.MODEL_3_8_LIVE -> GeminiConstants.MODEL_3_8_LIVE
-        GeminiConstants.MODEL_3_1_FLASH_AGENT -> GeminiConstants.MODEL_3_1_FLASH
-        else -> if (model.isNotBlank() && !model.contains("2.5")) model else GeminiConstants.DEFAULT_MODEL
-    }
+    private val modelResolution = GeminiModelPolicy.resolve(model)
+    private var activeModel: String = modelResolution.effective
+
+    fun effectiveModel(): String = activeModel
+    fun modelFallbackReason(): String? = modelResolution.fallbackReason
 
     private var webSocket: WebSocket? = null
     private val isConnected = AtomicBoolean(false)
