@@ -242,8 +242,24 @@ class ChatFragment : Fragment() {
         }
 
         // Back / Menu
+        parentFragmentManager.setFragmentResultListener(
+            ChatHistoryBottomSheet.REQUEST_EDIT_DRAFT,
+            viewLifecycleOwner
+        ) { _, result ->
+            val draft = ChatHistorySelection.editableDraft(
+                result.getString(ChatHistoryBottomSheet.RESULT_DRAFT).orEmpty()
+            ) ?: return@setFragmentResultListener
+            val target = _binding ?: return@setFragmentResultListener
+            target.etMessageInput.setText(draft)
+            target.etMessageInput.setSelection(draft.length)
+            target.etMessageInput.requestFocus()
+            viewModel.setLocalActionReceipt("Saved message loaded as a draft. Review before sending.")
+        }
         binding.btnChatMenu.setOnClickListener {
-            (activity as? MainActivity)?.selectTab(MainActivity.TAB_HOME)
+            if (parentFragmentManager.findFragmentByTag(ChatHistoryBottomSheet.TAG) == null) {
+                ChatHistoryBottomSheet.newInstance()
+                    .show(parentFragmentManager, ChatHistoryBottomSheet.TAG)
+            }
         }
 
         binding.chipPersona.setOnClickListener {

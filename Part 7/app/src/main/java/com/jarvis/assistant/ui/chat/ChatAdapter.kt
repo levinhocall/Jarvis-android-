@@ -8,7 +8,9 @@ import androidx.recyclerview.widget.RecyclerView
 import com.jarvis.assistant.data.model.ChatTurn
 import com.jarvis.assistant.databinding.ItemChatTurnBinding
 
-class ChatAdapter : ListAdapter<ChatTurn, ChatAdapter.ChatViewHolder>(DiffCallback) {
+class ChatAdapter(
+    private val onUserMessageSelected: (ChatTurn) -> Unit = {}
+) : ListAdapter<ChatTurn, ChatAdapter.ChatViewHolder>(DiffCallback) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChatViewHolder {
         val binding = ItemChatTurnBinding.inflate(
@@ -20,14 +22,16 @@ class ChatAdapter : ListAdapter<ChatTurn, ChatAdapter.ChatViewHolder>(DiffCallba
     }
 
     override fun onBindViewHolder(holder: ChatViewHolder, position: Int) {
-        holder.bind(getItem(position))
+        holder.bind(getItem(position), onUserMessageSelected)
     }
 
     class ChatViewHolder(private val binding: ItemChatTurnBinding) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(turn: ChatTurn) {
+        fun bind(turn: ChatTurn, onUserMessageSelected: (ChatTurn) -> Unit) {
             binding.tvTimestamp.text = turn.formattedTime
             binding.tvUserTranscript.text = turn.userTranscript
             binding.tvJarvisResponse.text = turn.jarvisResponse
+            binding.boxUserMessage.contentDescription = "Edit saved message"
+            binding.boxUserMessage.setOnClickListener { onUserMessageSelected(turn) }
         }
     }
 

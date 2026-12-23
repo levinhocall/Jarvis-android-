@@ -18,7 +18,7 @@
         android:background="@drawable/bg_jarvis_icon_square"
         android:src="@drawable/ic_menu"
         app:tint="?attr/themeTextPrimary"
-        android:contentDescription="Menu"
+        android:contentDescription="Chat history"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintStart_toStartOf="parent" />
 

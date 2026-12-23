@@ -4,6 +4,12 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.core.os.bundleOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import androidx.appcompat.app.AlertDialog
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -14,7 +20,15 @@ class ChatHistoryBottomSheet : BottomSheetDialogFragment() {
 
     private var _binding: SheetChatHistoryBinding? = null
     private val binding get() = _binding!!
-    private val adapter = ChatAdapter()
+    private val adapter = ChatAdapter { turn ->
+        ChatHistorySelection.editableDraft(turn.userTranscript)?.let { draft ->
+            parentFragmentManager.setFragmentResult(
+                REQUEST_EDIT_DRAFT,
+                bundleOf(RESULT_DRAFT to draft)
+            )
+            dismiss()
+        }
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -34,9 +48,11 @@ class ChatHistoryBottomSheet : BottomSheetDialogFragment() {
         binding.rvChatHistory.adapter = adapter
 
         val chatRepo = JarvisApp.instance.chatRepository
-        val turns = chatRepo.turns.value
-
-        updateList(turns)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                chatRepo.turns.collect(::updateList)
+            }
+        }
 
         binding.btnClearHistory.setOnClickListener {
             AlertDialog.Builder(requireContext())
@@ -44,7 +60,6 @@ class ChatHistoryBottomSheet : BottomSheetDialogFragment() {
                 .setMessage("Are you sure you want to clear the conversation history?")
                 .setPositiveButton("Clear") { _, _ ->
                     chatRepo.clearHistory()
-                    updateList(emptyList())
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -52,16 +67,27 @@ class ChatHistoryBottomSheet : BottomSheetDialogFragment() {
     }
 
     private fun updateList(turns: List<com.jarvis.assistant.data.model.ChatTurn>) {
+        val target = _binding ?: return
+        val followNewest = adapter.itemCount == 0 || !target.rvChatHistory.canScrollVertically(1)
+        target.btnClearHistory.isEnabled = turns.isNotEmpty()
         if (turns.isEmpty()) {
-            binding.tvEmptyHistory.visibility = View.VISIBLE
-            binding.rvChatHistory.visibility = View.GONE
+            target.tvEmptyHistory.visibility = View.VISIBLE
+            target.rvChatHistory.visibility = View.GONE
+            adapter.submitList(emptyList())
         } else {
-            binding.tvEmptyHistory.visibility = View.GONE
-            binding.rvChatHistory.visibility = View.VISIBLE
+            target.tvEmptyHistory.visibility = View.GONE
+            target.rvChatHistory.visibility = View.VISIBLE
             adapter.submitList(turns) {
-                binding.rvChatHistory.scrollToPosition(turns.size - 1)
+                if (_binding === target && followNewest && turns.isNotEmpty()) {
+                    target.rvChatHistory.scrollToPosition(turns.size - 1)
+                }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        dialog?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onDestroyView() {
@@ -71,6 +97,8 @@ class ChatHistoryBottomSheet : BottomSheetDialogFragment() {
 
     companion object {
         const val TAG = "ChatHistoryBottomSheet"
+        const val REQUEST_EDIT_DRAFT = "chat_history_edit_draft"
+        const val RESULT_DRAFT = "draft"
         fun newInstance() = ChatHistoryBottomSheet()
     }
 }

@@ -67,6 +67,11 @@ def tap(name):
 tap("tabChat")
 find("modeLabel", "Auto")
 find("btnReadImage", "Scan")
+tap("btnChatMenu")
+find("tvEmptyHistory")
+shell("input", "keyevent", "KEYCODE_BACK")
+find("modeLabel", "Auto")
+print("PASS privacy-protected chat history is reachable and initially empty")
 if "--after-reboot" in sys.argv:
     if find("etMessageInput").get("text", "") not in ("", "Ask JARVIS"):
         raise AssertionError("A prior command appeared in the new process")
