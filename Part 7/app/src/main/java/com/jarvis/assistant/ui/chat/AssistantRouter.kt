@@ -2,7 +2,7 @@ package com.jarvis.assistant.ui.chat
 
 import com.jarvis.assistant.automation.command.LocalRequest
 
-internal enum class ChatMode {
+enum class ChatMode {
     AUTO, LOCAL, LIVE;
     fun next() = entries[(ordinal + 1) % entries.size]
 }

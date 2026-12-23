@@ -2,7 +2,7 @@
 
 Active phase **A**, Phase B implementation started after automated A checks · 23 Dec 2026 IST · main · Personal Android build
 
-[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. [d9017d5](https://github.com/levinhocall/Jarvis-android-/actions/runs/51222654822) passed 58 unit tests, APK and signature checks, English and Hindi OCR instrumentation, six locked-screen samples, review cancellation, reboot rebind and verified Settings return. The physical-phone Accessibility switch-off gate remains open. Only hand over one private test APK after Z.
+[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. [d9017d5](https://github.com/levinhocall/Jarvis-android-/actions/runs/51222654822) passed 58 unit tests, APK and signature checks, English and Hindi OCR instrumentation, six locked-screen samples, review cancellation, reboot rebind and verified Settings return. The physical-phone Accessibility switch-off gate remains open. [80b761f](https://github.com/levinhocall/Jarvis-android-/actions/runs/51224761653) stopped at Kotlin compilation because a public ViewModel exposed an internal ChatMode type. This batch makes that UI enum public and reruns the same checks. Only hand over one private test APK after Z.
 
 ## Phase A
 
