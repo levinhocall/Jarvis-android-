@@ -1,8 +1,8 @@
 # JARVIS Android | Part 7
 
-Active phase **A** · 23 Dec 2026 IST · main · Personal Android build
+Active phase **A**, Phase B implementation started after automated A checks · 23 Dec 2026 IST · main · Personal Android build
 
-[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. [c146246](https://github.com/levinhocall/Jarvis-android-/actions/runs/51215477996) passed 52 unit tests, APK checks, six locked-screen samples over one minute and reboot rebind. The system Settings return landed on Home, while the fixture expected Chat to remain selected. This batch reselects Chat and runs device OCR fixtures before lifecycle checks. Only hand over one private test APK after Z.
+[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. [41b60c1](https://github.com/levinhocall/Jarvis-android-/actions/runs/51217265838) passed 54 unit tests, APK checks, English and Hindi OCR instrumentation, six locked-screen samples over one minute, review cancellation and reboot rebind. The only failure was the Settings receipt disappearing when Chat was replaced in the same process. This batch keeps action receipts in process-local activity state and clears them on process death. Only hand over one private test APK after Z.
 
 ## Phase A
 
@@ -25,7 +25,7 @@ All rows are open. Existing features count only after integration and tests.
 
 | Phase | Acceptance goal |
 | --- | --- |
-| B | Route intents locally or to a chosen AI provider with clear fallback and timeouts |
+| B | Auto mode keeps Stop and recognized utilities local, routes open questions to an already-connected Live session, and retains drafts when unavailable. The mode cycle is Auto, Local, Live. Provider selection, timeout UI and failover remain open |
 | C | Chat history, editing, retry, cancellation and drafts through rotation and offline use |
 | D | Opt-in local memory with inspect, edit, export and delete |
 | E | Echo control, audio focus, interruptions and headset routing |

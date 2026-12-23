@@ -52,6 +52,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val liveError: StateFlow<com.jarvis.assistant.background.JarvisLiveError?> = JarvisConversationService.liveError
     val chatTurns: StateFlow<List<ChatTurn>> = (application as JarvisApp).chatRepository.turns
 
+    // Process-local only. Keeps short action receipts across fragment replacement,
+    // while process death or reboot clears them and cannot replay prior work.
+    private val _localActionReceipt = MutableStateFlow<String?>(null)
+    val localActionReceipt: StateFlow<String?> = _localActionReceipt.asStateFlow()
+
+    fun setLocalActionReceipt(value: String) {
+        _localActionReceipt.value = value.take(500)
+    }
+
+    fun clearLocalActionReceipt() {
+        _localActionReceipt.value = null
+    }
+
     fun clearLiveError() {
         JarvisConversationService.clearLiveError()
     }

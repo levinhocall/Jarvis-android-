@@ -113,7 +113,8 @@ class ChatFragment : Fragment() {
         approvalDialog = null
     }
 
-    private var local = true
+    private var mode = ChatMode.AUTO
+    private val local: Boolean get() = mode != ChatMode.LIVE
     private var lastSubmission = -1000L
     private var _binding: FragmentChatBinding? = null
     private val binding get() = _binding!!
@@ -159,6 +160,7 @@ class ChatFragment : Fragment() {
                 .setPositiveButton("New Chat") { _, _ ->
                     handoffJob?.cancel()
                     clearImage()
+                    viewModel.clearLocalActionReceipt()
                     JarvisApp.instance.chatRepository.clearHistory()
                     _binding?.let { b ->
                         b.etMessageInput.text?.clear()
@@ -176,7 +178,7 @@ class ChatFragment : Fragment() {
 
         binding.chipPersona.setOnClickListener {
             AlertDialog.Builder(requireContext()).setTitle("Local commands")
-                .setMessage(LocalActions.HELP + "\n\nUse “YouTube pe Ghost Builds search karo” for results. Live sends text to the active Gemini session.")
+                .setMessage(LocalActions.HELP + "\n\nUse “YouTube pe Ghost Builds search karo” for results. Auto keeps recognized utilities on-device and sends open questions only when Live is ready.")
                 .setPositiveButton("OK", null).show()
         }
         binding.btnReadImage.setOnClickListener {
@@ -193,7 +195,8 @@ class ChatFragment : Fragment() {
         binding.chipMode.setOnClickListener {
             handoffJob?.cancel()
             clearImage()
-            local = !local
+            mode = mode.next()
+            viewModel.clearLocalActionReceipt()
             binding.localReceipt.visibility = View.GONE
             renderMode()
         }
@@ -204,20 +207,47 @@ class ChatFragment : Fragment() {
             }
         }
         renderMode()
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.localActionReceipt.collect { receipt ->
+                    val target = _binding ?: return@collect
+                    if (receipt == null) {
+                        if (target.localReceipt.text != "Reading image on this phone…")
+                            target.localReceipt.visibility = View.GONE
+                    } else {
+                        target.localReceipt.text = receipt
+                        target.localReceipt.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }
         observeChatTurns()
     }
 
     private fun renderMode() {
         val b = _binding ?: return
-        b.btnReadImage.visibility = if (local) View.VISIBLE else View.GONE
-        b.modeLabel.text = if (local) "Local" else "Live"
-        b.tvChatSubtitle.text = when {
-            local -> "On device"
-            JarvisConversationService.connectionStatus.value == "LIVE" -> "Gemini Live"
-            else -> "Live disconnected"
+        val live = JarvisConversationService.connectionStatus.value == "LIVE"
+        b.btnReadImage.visibility = if (mode != ChatMode.LIVE) View.VISIBLE else View.GONE
+        b.modeLabel.text = when (mode) {
+            ChatMode.AUTO -> "Auto"
+            ChatMode.LOCAL -> "Local"
+            ChatMode.LIVE -> "Live"
         }
-        b.etMessageInput.hint = if (local) "Try status, time or help" else "Message Gemini Live"
-        b.btnSendMessage.contentDescription = if (local) "Run local command" else "Send to Gemini Live"
+        b.tvChatSubtitle.text = when (mode) {
+            ChatMode.AUTO -> if (live) "Smart routing · Live ready" else "Smart routing · Offline"
+            ChatMode.LOCAL -> "On device"
+            ChatMode.LIVE -> if (live) "Gemini Live" else "Live disconnected"
+        }
+        b.etMessageInput.hint = when (mode) {
+            ChatMode.AUTO -> "Ask JARVIS"
+            ChatMode.LOCAL -> "Try status, time or help"
+            ChatMode.LIVE -> "Message Gemini Live"
+        }
+        b.btnSendMessage.contentDescription = when (mode) {
+            ChatMode.AUTO -> "Route message safely"
+            ChatMode.LOCAL -> "Run local command"
+            ChatMode.LIVE -> "Send to Gemini Live"
+        }
     }
 
     private fun showLocal(request: LocalRequest) {
@@ -231,13 +261,17 @@ class ChatFragment : Fragment() {
         val initial = LocalActions.run(requireActivity(), request) { owner, label ->
             if (connection != null) pending = SettingsHandoff(owner, label, previous, generation, started)
         }
+        viewModel.setLocalActionReceipt(initial)
+        b.localReceipt.text = initial
         b.localReceipt.visibility = View.VISIBLE
         val check = pending
         if (check == null) {
             b.localReceipt.text = initial
             return
         }
-        b.localReceipt.text = check.receipt(SettingsHandoff.Result.WAIT)
+        val waiting = check.receipt(SettingsHandoff.Result.WAIT)
+        viewModel.setLocalActionReceipt(waiting)
+        b.localReceipt.text = waiting
         // Wait only for a short-lived package event. Never read settings, screen text or controls.
         handoffJob = viewLifecycleOwner.lifecycleScope.launch {
             fun valid() = connection === JarvisAccessibilityService.instance &&
@@ -254,11 +288,13 @@ class ChatFragment : Fragment() {
                 }
             }
             if (_binding === b && local) {
-                b.localReceipt.text = check.receipt(when {
+                val receipt = check.receipt(when {
                     !valid() -> SettingsHandoff.Result.INVALIDATED
                     observed == null -> SettingsHandoff.Result.EXPIRED
                     else -> result
                 })
+                viewModel.setLocalActionReceipt(receipt)
+                b.localReceipt.text = receipt
             }
         }
     }
@@ -278,7 +314,10 @@ class ChatFragment : Fragment() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (imageJob?.isActive == true || now - lastSubmission < 600L) return
         lastSubmission = now
-        if (local) {
+        val route = AssistantRouter.route(
+            mode, request, JarvisConversationService.connectionStatus.value == "LIVE"
+        )
+        if (route == RequestRoute.LOCAL) {
             if (request is LocalRequest.Search) {
                 cancelApproval()
                 val ticket = SearchApproval(draft, SerializedActionExecutor.generation(), now)
@@ -311,8 +350,16 @@ class ChatFragment : Fragment() {
             }
             return
         }
+        if (route == RequestRoute.UNAVAILABLE) {
+            b.localReceipt.text = if (mode == ChatMode.AUTO)
+                "Draft kept. This needs Live AI, which is disconnected."
+            else "Draft kept. Start a Live session or switch mode."
+            b.localReceipt.visibility = View.VISIBLE
+            return
+        }
         if (JarvisConversationService.sendTextMessage(text)) {
             b.etMessageInput.text?.clear()
+            viewModel.clearLocalActionReceipt()
             b.localReceipt.visibility = View.GONE
         } else {
             b.localReceipt.text = "Draft kept. Start a Live session or switch to Local."

@@ -61,10 +61,10 @@ def tap(name):
 
 
 tap("tabChat")
-find("modeLabel", "Local")
+find("modeLabel", "Auto")
 find("btnReadImage", "Scan")
 if "--after-reboot" in sys.argv:
-    if find("etMessageInput").get("text", "") not in ("", "Try status, time or help"):
+    if find("etMessageInput").get("text", "") not in ("", "Ask JARVIS"):
         raise AssertionError("A prior command appeared in the new process")
     print("PASS clean local chat on reboot")
     enter_fixture("wifi settings kholo")
@@ -82,7 +82,7 @@ if "--after-reboot" in sys.argv:
     shell("am", "start", "-W", "-f", "0x04000000", "-n",
           "com.jarvis.assistant/.ui.home.MainActivity")
     tap("tabChat")
-    find("modeLabel", "Local")
+    find("modeLabel", "Auto")
     find("localReceipt", "Android Settings appeared")
     print("PASS observed the settings window without changing Wi-Fi")
     raise SystemExit(0)
@@ -92,6 +92,8 @@ find("localReceipt", "Accessibility connected")
 tap("btnStopTask")
 find("localReceipt", "Stop requested")
 tap("chipMode")
+find("modeLabel", "Local")
+tap("chipMode")
 find("modeLabel", "Live")
 tap("btnSendMessage")
 find("localReceipt", "Draft kept")
@@ -100,7 +102,7 @@ print("PASS local status, Stop control and offline Live draft retention")
 
 # Never confirm the synthetic search. Backgrounding must dismiss the review prompt.
 tap("chipMode")
-find("modeLabel", "Local")
+find("modeLabel", "Auto")
 enter_fixture("search youtube for fixture")
 find("etMessageInput", "search youtube for fixture")
 tap("btnSendMessage")
