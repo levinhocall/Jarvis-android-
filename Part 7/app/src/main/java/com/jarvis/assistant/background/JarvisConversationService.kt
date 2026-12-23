@@ -1692,7 +1692,9 @@ class JarvisConversationService : Service() {
                             put("message", "Action blocked because the foreground app does not match the user's current task. Expected an app matching '$expectedPackage', but the current app is '$activePackage'. Reopen the intended app and inspect it before continuing.")
                             put("current_screen_elements", screenSummary)
                         }
-                        liveWebSocket?.sendToolResponse(callId, name, mismatchResult)
+                        if (com.jarvis.assistant.automation.agent.ToolResultGate.accepts(
+                                revision, toolRevision.get(), autonomousHardStop, _isSessionOn.value, isActive
+                            )) liveWebSocket?.sendToolResponse(callId, name, mismatchResult)
                         return@withTimeout
                     }
                 }
@@ -2372,7 +2374,9 @@ class JarvisConversationService : Service() {
                     }
                 }
 
-                            liveWebSocket?.sendToolResponse(callId, name, result)
+                            if (com.jarvis.assistant.automation.agent.ToolResultGate.accepts(
+                                revision, toolRevision.get(), autonomousHardStop, _isSessionOn.value, isActive
+                            )) liveWebSocket?.sendToolResponse(callId, name, result)
                         }
                     } catch (e: TimeoutCancellationException) {
                         Log.e("JarvisService", "Tool call '$name' (callId=$callId) timed out after 25 seconds.")
@@ -2380,7 +2384,9 @@ class JarvisConversationService : Service() {
                             put("success", false)
                             put("message", "Tool execution timed out after 25 seconds.")
                         }
-                        liveWebSocket?.sendToolResponse(callId, name, timeoutResult)
+                        if (com.jarvis.assistant.automation.agent.ToolResultGate.accepts(
+                            revision, toolRevision.get(), autonomousHardStop, _isSessionOn.value, isActive
+                        )) liveWebSocket?.sendToolResponse(callId, name, timeoutResult)
                     } catch (e: CancellationException) {
                         Log.i("JarvisService", "Tool call '$name' (callId=$callId) was cancelled.")
                         throw e
@@ -2390,7 +2396,9 @@ class JarvisConversationService : Service() {
                             put("success", false)
                             put("message", "Error: ${e.message}")
                         }
-                        liveWebSocket?.sendToolResponse(callId, name, errResult)
+                        if (com.jarvis.assistant.automation.agent.ToolResultGate.accepts(
+                            revision, toolRevision.get(), autonomousHardStop, _isSessionOn.value, isActive
+                        )) liveWebSocket?.sendToolResponse(callId, name, errResult)
                     } finally {
                         isExecutingTool = false
                     }

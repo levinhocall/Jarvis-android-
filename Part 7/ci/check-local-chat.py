@@ -36,6 +36,24 @@ def find(name, expected=None):
     raise AssertionError("Missing expected control or state: " + name)
 
 
+def enter_fixture(phrase):
+    for _ in range(3):
+        tap("etMessageInput")
+        shell("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        shell("input", "keyevent", "KEYCODE_DEL")
+        for index, word in enumerate(phrase.split()):
+            if index:
+                shell("input", "keyevent", "KEYCODE_SPACE")
+            shell("input", "text", word)
+        if "mInputShown=true" in shell("dumpsys", "input_method"):
+            shell("input", "keyevent", "KEYCODE_BACK")
+        actual = find("etMessageInput").get("text", "")
+        if actual == phrase:
+            return
+        print("Fixture draft lengths", len(actual), len(phrase))
+    raise AssertionError("Could not enter exact synthetic command")
+
+
 def tap(name):
     bounds = find(name).get("bounds")
     left, top, right, bottom = map(int, re.findall(r"-?\d+", bounds))
@@ -49,10 +67,7 @@ if "--after-reboot" in sys.argv:
     if find("etMessageInput").get("text", "") not in ("", "Try status, time or help"):
         raise AssertionError("A prior command appeared in the new process")
     print("PASS clean local chat on reboot")
-    tap("etMessageInput")
-    shell("input", "text", "wifi%ssettings%skholo")
-    if "mInputShown=true" in shell("dumpsys", "input_method"):
-        shell("input", "keyevent", "KEYCODE_BACK")
+    enter_fixture("wifi settings kholo")
     tap("btnSendMessage")
     for _ in range(15):
         time.sleep(0.5)
@@ -66,14 +81,12 @@ if "--after-reboot" in sys.argv:
     time.sleep(1)
     shell("am", "start", "-W", "-f", "0x04000000", "-n",
           "com.jarvis.assistant/.ui.home.MainActivity")
+    tap("tabChat")
     find("modeLabel", "Local")
     find("localReceipt", "Android Settings appeared")
     print("PASS observed the settings window without changing Wi-Fi")
     raise SystemExit(0)
-tap("etMessageInput")
-shell("input", "text", "status")
-if "mInputShown=true" in shell("dumpsys", "input_method"):
-    shell("input", "keyevent", "KEYCODE_BACK")
+enter_fixture("status")
 tap("btnSendMessage")
 find("localReceipt", "Accessibility connected")
 tap("btnStopTask")
@@ -88,13 +101,7 @@ print("PASS local status, Stop control and offline Live draft retention")
 # Never confirm the synthetic search. Backgrounding must dismiss the review prompt.
 tap("chipMode")
 find("modeLabel", "Local")
-tap("etMessageInput")
-shell("input", "keyevent", "KEYCODE_MOVE_END")
-for _ in range(len("status")):
-    shell("input", "keyevent", "KEYCODE_DEL")
-shell("input", "text", "search%syoutube%sfor%sfixture")
-if "mInputShown=true" in shell("dumpsys", "input_method"):
-    shell("input", "keyevent", "KEYCODE_BACK")
+enter_fixture("search youtube for fixture")
 find("etMessageInput", "search youtube for fixture")
 tap("btnSendMessage")
 for attempt in range(4):

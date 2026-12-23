@@ -21,6 +21,14 @@ done
 [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 ]]
 adb shell input keyevent 82
 adb install app/build/outputs/apk/debug/app-debug.apk
+# Bundled OCR runs against synthetic text only, before enabling Accessibility.
+bash gradlew --no-daemon --max-workers=3 :app:assembleDebugAndroidTest
+adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+timeout 160 adb shell am instrument -w -e class com.jarvis.assistant.vision.ImageReadTest \
+    com.jarvis.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/ocr-result"
+grep -F 'OK (4 tests)' "$RUNNER_TEMP/ocr-result"
+echo "PASS English and Hindi OCR, changed labels and private input fixtures"
+
 pkg=com.jarvis.assistant
 service="$pkg/.automation.accessibility.JarvisAccessibilityService"
 adb shell am start -W -n "$pkg/.ui.home.MainActivity"
@@ -127,11 +135,3 @@ if grep 'ServiceRecord.*JarvisConversationService' "$RUNNER_TEMP/after-reboot"; 
 adb shell settings delete secure enabled_accessibility_services
 expect_log 'Accessibility disconnected'
 echo "PASS Android 16 reboot, automatic system rebind and no voice service"
-
-# Bundled OCR runs against synthetic text only, after Accessibility is disconnected.
-bash gradlew --no-daemon --max-workers=3 :app:assembleDebugAndroidTest
-adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-timeout 160 adb shell am instrument -w -e class com.jarvis.assistant.vision.ImageReadTest \
-    com.jarvis.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/ocr-result"
-grep -F 'OK (4 tests)' "$RUNNER_TEMP/ocr-result"
-echo "PASS English and Hindi OCR, changed labels and private input fixtures"
