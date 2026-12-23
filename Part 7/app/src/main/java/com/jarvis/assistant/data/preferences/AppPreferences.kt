@@ -11,6 +11,7 @@ import com.jarvis.assistant.data.model.ChatTurn
 import com.jarvis.assistant.data.model.GeminiConstants
 
 class AppPreferences(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     private val secureApiPrefs: SharedPreferences? = try {
         val masterKey = MasterKey.Builder(context.applicationContext)
@@ -49,6 +50,7 @@ class AppPreferences(context: Context) {
         private const val KEY_MIC_MUTED = "key_mic_muted"
         private const val KEY_CHAT_HISTORY = "key_chat_history"
         private const val KEY_CHAT_DRAFT = "key_chat_draft"
+        private const val KEY_CHAT_DRAFT_BOOT_COUNT = "key_chat_draft_boot_count"
         private const val KEY_FAVORITE_SONG = "key_favorite_song"
         private const val KEY_FAVORITE_APP = "key_favorite_app"
         private const val KEY_SONG_COUNTS = "key_song_counts"
@@ -398,13 +400,43 @@ class AppPreferences(context: Context) {
         return favoriteSong
     }
 
+    private fun currentBootCount(): Int =
+        android.provider.Settings.Global.getInt(
+            appContext.contentResolver,
+            android.provider.Settings.Global.BOOT_COUNT,
+            -1
+        )
+
     var chatDraft: String
-        get() = secureApiPrefs?.getString(KEY_CHAT_DRAFT, "")?.take(4_000).orEmpty()
+        get() {
+            val secure = secureApiPrefs ?: return ""
+            val currentBoot = currentBootCount()
+            val savedBoot = secure.getInt(KEY_CHAT_DRAFT_BOOT_COUNT, -1)
+            if (currentBoot < 0 || savedBoot != currentBoot) {
+                secure.edit()
+                    .remove(KEY_CHAT_DRAFT)
+                    .remove(KEY_CHAT_DRAFT_BOOT_COUNT)
+                    .apply()
+                return ""
+            }
+            return secure.getString(KEY_CHAT_DRAFT, "")?.take(4_000).orEmpty()
+        }
         set(value) {
             val secure = secureApiPrefs ?: return
             val bounded = value.take(4_000)
-            if (bounded.isEmpty()) secure.edit().remove(KEY_CHAT_DRAFT).apply()
-            else secure.edit().putString(KEY_CHAT_DRAFT, bounded).apply()
+            val editor = secure.edit()
+            if (bounded.isEmpty()) {
+                editor.remove(KEY_CHAT_DRAFT).remove(KEY_CHAT_DRAFT_BOOT_COUNT).apply()
+                return
+            }
+            val bootCount = currentBootCount()
+            if (bootCount < 0) {
+                editor.remove(KEY_CHAT_DRAFT).remove(KEY_CHAT_DRAFT_BOOT_COUNT).apply()
+                return
+            }
+            editor.putString(KEY_CHAT_DRAFT, bounded)
+                .putInt(KEY_CHAT_DRAFT_BOOT_COUNT, bootCount)
+                .apply()
         }
 
     fun loadChatHistory(): List<ChatTurn> {
