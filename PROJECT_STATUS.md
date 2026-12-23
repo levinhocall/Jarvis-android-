@@ -2,7 +2,7 @@
 
 Active phase **A**, Phase B implementation started after automated A checks · 23 Dec 2026 IST · main · Personal Android build
 
-[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. [41b60c1](https://github.com/levinhocall/Jarvis-android-/actions/runs/51217265838) passed 54 unit tests, APK checks, English and Hindi OCR instrumentation, six locked-screen samples over one minute, review cancellation and reboot rebind. The only failure was the Settings receipt disappearing when Chat was replaced in the same process. This batch keeps action receipts in process-local activity state and clears them on process death. Only hand over one private test APK after Z.
+[658f954](https://github.com/levinhocall/Jarvis-android-/actions/runs/51166509829) passed 42 unit tests, APK checks, two Android 16 connection cycles, background review cancellation and a full emulator reboot with system rebind. No microphone service started. Device-specific switch-off is still open. [b9a5c41](https://github.com/levinhocall/Jarvis-android-/actions/runs/51219180701) passed 58 unit tests, APK checks, English and Hindi OCR instrumentation and the locked-screen checks. The synthetic keyboard produced a 26-character draft whose case or Unicode whitespace differed from the expected 26 characters. This batch normalizes those non-semantic differences before the one-time synthetic Send. Only hand over one private test APK after Z.
 
 ## Phase A
 

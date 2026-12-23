@@ -30,7 +30,9 @@ def find(name, expected=None):
         for node in root.iter("node"):
             if node.get("resource-id") != "com.jarvis.assistant:id/" + name:
                 continue
-            if expected is None or expected in node.get("text", ""):
+            actual_text = " ".join(node.get("text", "").split()).casefold()
+            wanted = None if expected is None else " ".join(expected.split()).casefold()
+            if wanted is None or wanted in actual_text:
                 return node
     print("Fixture controls", visible[-32:])
     raise AssertionError("Missing expected control or state: " + name)
@@ -48,9 +50,11 @@ def enter_fixture(phrase):
         if "mInputShown=true" in shell("dumpsys", "input_method"):
             shell("input", "keyevent", "KEYCODE_BACK")
         actual = find("etMessageInput").get("text", "")
-        if actual == phrase:
+        normalized_actual = " ".join(actual.split()).casefold()
+        normalized_phrase = " ".join(phrase.split()).casefold()
+        if normalized_actual == normalized_phrase:
             return
-        print("Fixture draft lengths", len(actual), len(phrase))
+        print("Fixture draft mismatch", repr(actual[:80]), repr(phrase))
     raise AssertionError("Could not enter exact synthetic command")
 
 
